@@ -42,11 +42,11 @@ repositories {
 
 dependencies {
     implementation(platform("io.fluxzero:fluxzero-bom:$fluxzeroVersion"))
-    implementation(platform("org.jetbrains.kotlin:kotlin-bom:2.4.21"))
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:2.5.0"))
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
     kapt(platform("io.fluxzero:fluxzero-bom:$fluxzeroVersion"))
     testImplementation(platform("io.fluxzero:fluxzero-bom:$fluxzeroVersion"))
-    testImplementation(platform("org.jetbrains.kotlin:kotlin-bom:2.4.21"))
+    testImplementation(platform("org.jetbrains.kotlin:kotlin-bom:2.5.0"))
     testImplementation(platform(SpringBootPlugin.BOM_COORDINATES))
 
     implementation("org.springframework.boot:spring-boot-starter")
