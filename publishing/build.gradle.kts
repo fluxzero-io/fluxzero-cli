@@ -5,7 +5,7 @@ plugins {
 group = "io.fluxzero.tools"
 
 dependencies {
-    implementation("com.google.cloud.tools:jib-core:0.28.2")
+    implementation("com.google.cloud.tools:jib-core:0.28.4")
     implementation(platform("com.fasterxml.jackson:jackson-bom:2.23.0")) {
         because("Jib 0.28.2 still selects vulnerable Jackson 2.21.1; revisit with Jib's next release")
     }
