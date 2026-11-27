@@ -31,6 +31,6 @@ subprojects {
 
     dependencies {
         "testImplementation"(kotlin("test"))
-        "testImplementation"("io.mockk:mockk:1.14.12")
+        "testImplementation"("io.mockk:mockk:1.14.13")
     }
 }
