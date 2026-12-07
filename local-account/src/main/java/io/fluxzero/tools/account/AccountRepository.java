@@ -41,20 +41,17 @@ final class AccountRepository {
     void writeBrowserAction(BrowserAction action) {
         Path file = directory.resolve("browser-action.json");
         if (action == null) {try {Files.deleteIfExists(file);} catch (java.io.IOException e) {throw unavailable();} return;}
-        Path temporary = directory.resolve("action-" + UUID.randomUUID() + ".tmp");
-        try {
-            Files.write(temporary, AccountHttp.JSON.writeValueAsBytes(action), StandardOpenOption.CREATE_NEW);
-            permissions(temporary, "rw-------");
-            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (Exception e) { throw unavailable(); }
-        finally {try {Files.deleteIfExists(temporary);} catch (java.io.IOException ignored) {}}
+        try { writePrivateFile(file, AccountHttp.JSON.writeValueAsBytes(action)); }
+        catch (java.io.IOException e) { throw unavailable(); }
     }
 
     private final AccountConfiguration configuration;
     private final Path directory;
+    final AccountRateLimits limits;
     AccountRepository(AccountConfiguration configuration) {
         this.configuration = configuration;
         directory = configuration.directory().resolve(configuration.storageId());
+        limits = new AccountRateLimits(configuration, java.time.Clock.systemUTC());
     }
 
     State read() {
@@ -74,11 +71,16 @@ final class AccountRepository {
         String status = state.operationId != null && state.loginDeadline > now ? "signing_in"
                 : state.credentialKey == null ? "signed_out"
                 : state.expiresAt > now || state.renewable ? "signed_in" : "sign_in_required";
+        var waits = limits.waits(state.expiresAt <= now + 30);
+        Long retryAt = waits.values().stream().min(Long::compareTo).orElse(null);
+        boolean previousLimit = "rate_limited".equals(state.issue);
+        String issue = previousLimit ? null : state.issue;
+        if (issue == null && retryAt != null) issue = "rate_limited";
         return new AccountStatus(status, state.name, state.email, configuration.accountUrl().toString(),
                 configuration.environment(), state.expiresAt, state.renewable,
-                "signing_in".equals(status) ? state.operationId : null, state.message,
+                "signing_in".equals(status) ? state.operationId : null, previousLimit ? null : state.message,
                 configuration.dashboardUrl().toString(), configuration.sessionsUrl().toString(),
-                browserAction(state) == null ? null : "sign_out_everywhere",state.issue());
+                browserAction(state) == null ? null : "sign_out_everywhere", issue, retryAt, waits);
     }
 
     <T> T locked(String name, Function<State, T> action) {
@@ -95,13 +97,17 @@ final class AccountRepository {
     }
 
     void write(State state) {
-        Path temporary = directory.resolve("state-" + UUID.randomUUID() + ".tmp");
+        try { writePrivateFile(directory.resolve("state.json"), AccountHttp.JSON.writeValueAsBytes(state)); }
+        catch (java.io.IOException e) { throw unavailable(); }
+    }
+
+    static void writePrivateFile(Path target, byte[] bytes) throws java.io.IOException {
+        Path temporary = target.resolveSibling(UUID.randomUUID() + ".tmp");
         try {
-            Files.write(temporary, AccountHttp.JSON.writeValueAsBytes(state), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            Files.write(temporary, bytes, StandardOpenOption.CREATE_NEW);
             permissions(temporary, "rw-------");
-            Files.move(temporary, directory.resolve("state.json"), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (Exception e) { throw unavailable(); }
-        finally { try { Files.deleteIfExists(temporary); } catch (java.io.IOException ignored) {} }
+            Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally { Files.deleteIfExists(temporary); }
     }
 
     void recordFailure(String code) {
@@ -117,15 +123,17 @@ final class AccountRepository {
         } catch (Exception ignored) { /* Diagnostics must not interfere with account or local work. */ }
     }
 
-    private void prepareDirectory() {
+    private void prepareDirectory() { prepareDirectory(configuration.directory(), directory); }
+
+    static void prepareDirectory(Path root, Path directory) {
         try {
-            if (Files.isSymbolicLink(configuration.directory()) || Files.isSymbolicLink(directory)) throw unavailable();
+            if (Files.isSymbolicLink(root) || Files.isSymbolicLink(directory)) throw unavailable();
             Files.createDirectories(directory);
-            permissions(configuration.directory(), "rwx------");
+            permissions(root, "rwx------");
             permissions(directory, "rwx------");
         } catch (java.io.IOException e) { throw unavailable(); }
     }
-    private static void permissions(Path path, String permissions) throws java.io.IOException {
+    static void permissions(Path path, String permissions) throws java.io.IOException {
         if (path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
             Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(permissions));
         } else {
@@ -139,7 +147,7 @@ final class AccountRepository {
             acl.setAcl(java.util.List.of(entry.build()));
         }
     }
-    private static AccountException unavailable() {
+    static AccountException unavailable() {
         return new AccountException("state_unavailable", "Your local account information cannot be read. Local development is still available.");
     }
 }

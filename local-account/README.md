@@ -23,9 +23,16 @@ or the metadata update is lost, the next explicit action reads the saved session
 Transport errors preserve credentials. The IDP's bounded refresh replay window permits retry of a lost response;
 outside that window the existing replay/revocation policy applies.
 
-`logout()` clears the local reference and advances its generation before contacting the issuer. In-flight login
-or refresh cannot restore it. Online revocation targets that delegated session; failure or offline operation
-produces a separate notice that server revocation was not confirmed. Logout does not open credential dialogs.
+On an account HTTP 429 the client returns `rate_limited` and `retryAt`, the earliest manual retry time in
+Unix epoch milliseconds. Each issuer and endpoint has its own cooldown in the local account directory,
+shared by CLI, Devboard and agent processes. Passive status exposes the current deadlines in
+`retryAtByAction`. A valid Retry-After value takes precedence. Without one, consecutive responses wait
+2, 4, 8, 16, 32 and then 62 seconds until that endpoint succeeds. Expiry enables a manual retry immediately.
+Automatic sign-out verification adds jitter. Browser navigation on the issuer's own pages is handled by the browser.
+
+`logout()` advances the local generation to invalidate in-flight operations and requests revocation for the
+delegated session. A 429 preserves the credential for a later explicit retry. Offline logout still clears
+the local sign-in and reports that remote revocation could not be confirmed. Logout runs without credential dialogs.
 
 `startLogoutEverywhere()` opens a focused confirmation at the configured account session manager. Global sign-out
 uses the IDP's existing browser session and CSRF-protected logout-all action; native profile tokens gain no new authority.

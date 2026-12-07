@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import static io.fluxzero.tools.account.AccountRateLimits.Route.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -56,6 +57,11 @@ public final class LocalAccountService implements AutoCloseable {
         }
     }
 
+    private void requireAvailable(String action, AccountRepository.State state) {
+        Long until = repository.limits.waits(state.expiresAt() <= Instant.now().plusSeconds(30).getEpochSecond()).get(action);
+        if (until != null) throw AccountException.rateLimited(until);
+    }
+
     /** Starts a bounded asynchronous login. No code, token, verifier or private key is returned. */
     public AccountStatus startLogin() { return startLogin(false); }
 
@@ -68,6 +74,7 @@ public final class LocalAccountService implements AutoCloseable {
         createdOperation = null;
         AccountRepository.State state = repository.locked("state", previous -> {
             if (previous.operationId() != null && previous.loginDeadline() > Instant.now().getEpochSecond()) return previous;
+            requireAvailable("login", previous);
             var next = new AccountRepository.State(1, previous.generation() + 1, previous.credentialKey(), previous.subject(),
                     previous.name(), previous.email(), previous.expiresAt(), previous.renewable(), UUID.randomUUID().toString(),
                     Instant.now().plus(configuration.loginTimeout()).getEpochSecond(), null);
@@ -123,7 +130,8 @@ public final class LocalAccountService implements AutoCloseable {
         ExecutorService callbackWorker = Executors.newSingleThreadExecutor(r -> {
             var thread = new Thread(r, "fluxzero-account-callback"); thread.setDaemon(true); return thread;
         });
-        try (AccountHttp http = new AccountHttp()) {
+        AccountException failure = null;
+        try (AccountHttp http = new AccountHttp(repository.limits)) {
             Endpoints endpoints = endpoints(http);
             requireCurrent(initial);
             var key = AccountCrypto.key();
@@ -179,11 +187,14 @@ public final class LocalAccountService implements AutoCloseable {
             tokenRequest.put("code_verifier", verifier);
             if (!configuration.resource().isBlank()) tokenRequest.put("resource", configuration.resource());
             var token = token(http, endpoints.token(), tokenRequest, key);
-            var jwks = successful(http.get(endpoints.keys()));
+            var jwks = successful(http.get(KEYS, endpoints.keys()));
             var identity = AccountCrypto.verifyIdentity(required(token, "id_token"), jwks, configuration, nonce, null);
             SecretSession session = session(token, key, identity.path("sub").asText(), endpoints, null);
             install(initial, session, identity, false, true);
-        } catch (Exception e) { fail(initial, customerFailure(e)); }
+        } catch (Exception e) {
+            failure = customerFailure(e);
+            fail(initial, failure);
+        }
         finally {
             HttpServer server = callbackServer.getAndSet(null);
             if (server != null) server.stop(0);
@@ -193,7 +204,8 @@ public final class LocalAccountService implements AutoCloseable {
                 if (initial.operationId().equals(ownedOperation)) ownedOperation = null;
             }
         }
-        return status();
+        AccountStatus result = status();
+        return failure != null && failure.retryAt() != null ? result.withRateLimit(failure) : result;
     }
 
     private String awaitCode(CompletableFuture<String> code, AccountRepository.State initial) throws Exception {
@@ -239,6 +251,7 @@ public final class LocalAccountService implements AutoCloseable {
                 if (state.credentialKey() == null) return status();
                 if (state.operationId() != null && state.loginDeadline() > Instant.now().getEpochSecond())
                     throw new AccountException("busy", "Finish or cancel your current sign-in first.");
+                requireAvailable("refresh", state);
                 SecretSession session = load(state, interactive);
                 if (session.expiresAt() > Instant.now().plusSeconds(30).getEpochSecond()) {
                     repository.locked("state", current -> {
@@ -250,15 +263,17 @@ public final class LocalAccountService implements AutoCloseable {
                     return status();
                 }
                 if (session.refreshToken() == null) throw new AccountException("sign_in_required", "Sign in again when you need Cloud access.");
-                try (AccountHttp http = new AccountHttp()) {
+                try (AccountHttp http = new AccountHttp(repository.limits)) {
                     var endpoints = endpoints(http);
                     Map<String, String> request = new LinkedHashMap<>();
                     request.put("grant_type", "refresh_token"); request.put("client_id", configuration.clientId());
                     request.put("refresh_token", session.refreshToken());
                     if (!configuration.resource().isBlank()) request.put("resource", configuration.resource());
+                    // Obtain verification keys before rotating the stored refresh token.
+                    JsonNode keys = successful(http.get(KEYS, endpoints.keys()));
                     JsonNode token = token(http, endpoints.token(), request, session.proofKey());
                     JsonNode identity = token.hasNonNull("id_token")
-                            ? AccountCrypto.verifyIdentity(required(token, "id_token"), successful(http.get(endpoints.keys())), configuration, null, session.subject())
+                            ? AccountCrypto.verifyIdentity(required(token, "id_token"), keys, configuration, null, session.subject())
                             : AccountHttp.JSON.createObjectNode();
                     install(state, session(token, session.proofKey(), session.subject(), endpoints, session.refreshToken()), identity, true, interactive);
                 } catch (AccountException e) {
@@ -286,6 +301,7 @@ public final class LocalAccountService implements AutoCloseable {
                 throw new AccountException("sign_in_required", "Sign in before managing your signed-in devices.");
             var pending = repository.browserAction(state);
             if (pending != null) return pending;
+            requireAvailable("logout-everywhere", state);
             var action = new AccountRepository.BrowserAction(1, UUID.randomUUID().toString(),
                     "sign_out_everywhere", state.generation(), state.credentialKey(),
                     Instant.now().plus(configuration.loginTimeout()).getEpochSecond());
@@ -304,29 +320,39 @@ public final class LocalAccountService implements AutoCloseable {
         try (var callback = new AccountLogoutCallback(action.id(), context)) {
             String query = AccountHttp.form(Map.of("action", "sign-out-everywhere", "completion_uri", callback.uri().toString(), "state", action.id()));
             browser.open(URI.create(configuration.sessionsUrl() + (configuration.sessionsUrl().getQuery() == null ? "?" : "&") + query));
-            long nextCheck = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            long nextCheck = System.currentTimeMillis() + 3000;
+            long confirmedUntil = 0;
+            long limitedUntil = 0;
             while (!closed && Instant.now().getEpochSecond() < action.expiresAt()) {
                 var current = repository.browserAction(repository.read());
                 if (current == null || !action.id().equals(current.id())) return;
-                String outcome = callback.await();
-                if (outcome == null) {
-                    // Also finish if the browser was closed after confirmation or followed an upstream logout.
-                    if (System.nanoTime() >= nextCheck) {
-                        try {if (confirmNativeSignOut(action)) return;}
-                        catch (AccountException ignored) { /* Preserve access while waiting for the user's browser. */ }
-                        nextCheck = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-                    }
-                    continue;
+                String outcome = confirmedUntil == 0 ? callback.await() : null;
+                long now = System.currentTimeMillis();
+                if ("cancelled".equals(outcome)) { message = "Sign-out cancelled."; break; }
+                if (outcome != null) {
+                    nextCheck = Math.max(now, limitedUntil);
+                    confirmedUntil = nextCheck + 5000;
                 }
-                if ("cancelled".equals(outcome)) {message = "Sign-out cancelled.";break;}
-                // The browser supplies only a hint. Verify this native account, including asynchronous revocation.
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                do {
-                    if (confirmNativeSignOut(action)) return;
+                if (now >= nextCheck) {
+                    try {
+                        if (confirmNativeSignOut(action)) return;
+                        nextCheck = now + (confirmedUntil == 0 ? 3000 : 250);
+                    } catch (AccountException failure) {
+                        if (failure.retryAt() != null) {
+                            nextCheck = Math.max(now, failure.retryAt()) + java.util.concurrent.ThreadLocalRandom.current().nextLong(100, 1001);
+                            limitedUntil = nextCheck;
+                            if (confirmedUntil != 0) confirmedUntil = Math.max(confirmedUntil, nextCheck + 5000);
+                        } else if (confirmedUntil != 0) throw failure;
+                        else nextCheck = now + 3000;
+                    }
+                }
+                if (confirmedUntil != 0) {
+                    if (now >= confirmedUntil) {
+                        message = "Sign-out could not be confirmed for this account. Please try again.";
+                        break;
+                    }
                     Thread.sleep(250);
-                } while (!closed && System.nanoTime() < deadline);
-                message = "Sign-out could not be confirmed for this account. Please try again.";
-                break;
+                }
             }
         } catch (InterruptedException ignored) {Thread.currentThread().interrupt();}
         catch (AccountException failure) {
@@ -372,13 +398,14 @@ public final class LocalAccountService implements AutoCloseable {
     public AccountStatus checkSession(boolean interactive) {
         AccountRepository.State expected = repository.read();
         if (expected.credentialKey() == null) return status();
+        requireAvailable("check", expected);
         try {
             refresh(interactive);
             return repository.locked("refresh", ignored -> {
                 var current = repository.read();
                 if (current.credentialKey() == null || current.generation() != expected.generation()) return status();
                 var session = load(current, interactive);
-                try (AccountHttp http = new AccountHttp()) {
+                try (AccountHttp http = new AccountHttp(repository.limits)) {
                     URI endpoint = endpoints(http).userInfo();
                     if (endpoint == null) throw invalidService();
                     var result = http.get(endpoint, session.accessToken(), AccountCrypto.proof(session.proofKey(), endpoint, "GET", null, session.accessToken()));
@@ -403,7 +430,13 @@ public final class LocalAccountService implements AutoCloseable {
     }
 
     public AccountStatus logout() {
-        AccountRepository.State previous = repository.locked("state", state -> { repository.write(state.signedOut(null)); return state; });
+        AccountRepository.State previous = repository.locked("state", state -> {
+            if (state.credentialKey() != null) requireAvailable("logout", state);
+            var reserved = new AccountRepository.State(1, state.generation() + 1, state.credentialKey(),
+                    state.subject(), state.name(), state.email(), state.expiresAt(), state.renewable(), null, 0, null);
+            repository.write(reserved);
+            return reserved;
+        });
         HttpServer server = callbackServer.getAndSet(null);
         if (server != null) server.stop(0);
         var code = callbackCode.getAndSet(null);
@@ -415,23 +448,29 @@ public final class LocalAccountService implements AutoCloseable {
                 if (session.revocationEndpoint() != null) {
                     var fields = Map.of("client_id", configuration.clientId(), "token",
                             session.refreshToken() == null ? session.accessToken() : session.refreshToken());
-                    try (AccountHttp http = new AccountHttp()) {
-                        var response = http.post(session.revocationEndpoint(), fields,
+                    try (AccountHttp http = new AccountHttp(repository.limits)) {
+                        var response = http.post(REVOCATION, session.revocationEndpoint(), fields,
                                 AccountCrypto.proof(session.proofKey(), session.revocationEndpoint(), "POST", null));
                         if (response.status() != 200) throw new IllegalStateException();
                     }
                 } else throw new IllegalStateException();
             } catch (Exception e) {
+                if (e instanceof AccountException failure && failure.retryAt() != null) throw failure;
                 notice = "You are signed out on this computer. Ending the session at Fluxzero could not be confirmed; you can review sessions in your account.";
-            } finally { discard(previous.credentialKey()); }
+            }
         }
-        if (notice != null) {
-            String message = notice;
-            repository.locked("state", state -> {
-                if (state.generation() == previous.generation() + 1) repository.write(state.signedOut(message));
-                return null;
-            });
-        }
+        String message = notice;
+        repository.locked("state", state -> {
+            if (state.generation() == previous.generation()) {
+                repository.write(state.signedOut(message));
+            } else if (previous.credentialKey() != null && previous.credentialKey().equals(state.credentialKey())) {
+                // A later account switch can finish, but cancelling it must not resurrect the old account.
+                repository.write(new AccountRepository.State(1, state.generation(), null, null, null, null, 0,
+                        false, state.operationId(), state.loginDeadline(), message));
+            }
+            discard(previous.credentialKey());
+            return null;
+        });
         return status();
     }
 
@@ -455,14 +494,14 @@ public final class LocalAccountService implements AutoCloseable {
         try { repository.locked("state", current -> {
             if (current.generation() == initial.generation()) repository.write(new AccountRepository.State(1,
                     current.generation(), current.credentialKey(), current.subject(), current.name(), current.email(),
-                    current.expiresAt(), current.renewable(), null, 0, error.getMessage()));
+                    current.expiresAt(), current.renewable(), null, 0, error.getMessage(), error.code()));
             return null;
         }); } catch (RuntimeException ignored) { /* Account errors must never escape to the workspace lifecycle. */ }
     }
 
     private Endpoints endpoints(AccountHttp http) {
         String base = configuration.issuer().toString().replaceAll("/$", "");
-        JsonNode discovery = successful(http.get(URI.create(base + "/.well-known/openid-configuration")));
+        JsonNode discovery = successful(http.get(DISCOVERY, URI.create(base + "/.well-known/openid-configuration")));
         if (!configuration.issuer().toString().equals(discovery.path("issuer").asText())) throw invalidService();
         return new Endpoints(endpoint(discovery, "authorization_endpoint"), endpoint(discovery, "token_endpoint"),
                 endpoint(discovery, "jwks_uri"), discovery.hasNonNull("revocation_endpoint") ? endpoint(discovery, "revocation_endpoint") : null,
@@ -479,10 +518,10 @@ public final class LocalAccountService implements AutoCloseable {
         } catch (RuntimeException e) { throw invalidService(); }
     }
     private static JsonNode token(AccountHttp http, URI target, Map<String, String> request, AccountCrypto.ProofKey key) {
-        var response = http.post(target, request, AccountCrypto.proof(key, target, "POST", null));
+        var response = http.post(TOKEN, target, request, AccountCrypto.proof(key, target, "POST", null));
         if ((response.status() == 400 || response.status() == 401) && response.nonce() != null
                 && "use_dpop_nonce".equals(response.body().path("error").asText()))
-            response = http.post(target, request, AccountCrypto.proof(key, target, "POST", response.nonce()));
+            response = http.post(TOKEN, target, request, AccountCrypto.proof(key, target, "POST", response.nonce()));
         if (response.status() != 200) {
             if ("invalid_grant".equals(response.body().path("error").asText()))
                 throw new AccountException("sign_in_required", "Your sign-in has ended. Sign in again when you need Cloud access.");

@@ -23,11 +23,14 @@ private class AuthLogin : CliktCommand(name = "login") {
     override fun help(context: Context) = "Sign in using your browser; local development does not require an account"
     override fun run() {
         accountAction(json) { account ->
-            if (!json) echo("Opening your browser to sign in to Fluxzero…")
             account.startLogin(another)
+            if (!json) echo("Opening your browser to sign in to Fluxzero…")
             val status = account.awaitLogin()
+            if (status.issue() == "rate_limited" && status.retryAt() != null && status.message() != null) {
+                accountError(mapOf("code" to "rate_limited", "retryAt" to status.retryAt(), "message" to status.message()), json)
+            }
             printStatus(status, json)
-            if (status.state() != "signed_in" || status.message() != null) throw ProgramResult(1)
+            if (status.state() != "signed_in" || status.message() != null || status.retryAtByAction().containsKey("login")) throw ProgramResult(1)
         }
     }
 }
@@ -52,22 +55,33 @@ private class AuthLogout : CliktCommand(name = "logout") {
 
 private fun CliktCommand.accountAction(json: Boolean, action: (LocalAccountService) -> Unit) {
     try { LocalAccountService.system().use(action) }
-    catch (error: AccountException) { accountError(error.code(), error.message ?: "Account features are unavailable.", json) }
-    catch (error: IllegalArgumentException) { accountError("configuration_unavailable", "Your account connection is not configured correctly. Check your account settings.", json) }
+    catch (error: AccountException) { accountError(error.details(), json) }
+    catch (error: IllegalArgumentException) { accountError(mapOf("code" to "configuration_unavailable", "message" to "Your account connection is not configured correctly. Check your account settings."), json) }
 }
 
-private fun CliktCommand.accountError(code: String, message: String, json: Boolean): Nothing {
-    if (json) echo(ObjectMapper().writeValueAsString(mapOf("error" to mapOf("code" to code, "message" to message))))
-    else echo(message, err = true)
+private fun CliktCommand.accountError(error: Map<String, Any>, json: Boolean): Nothing {
+    if (json) echo(ObjectMapper().writeValueAsString(mapOf("error" to error)))
+    else echo((error["retryAt"] as? Long)?.let(::retryMessage) ?: error["message"], err = true)
     throw ProgramResult(1)
 }
 
+private fun retryMessage(deadline: Long): String {
+    val seconds = Math.ceilDiv((deadline - System.currentTimeMillis()).coerceAtLeast(0L), 1000L)
+    return when (seconds) {
+        0L -> "You can try your account request again now."
+        1L -> "Too many account requests. Try again in 1 second."
+        else -> "Too many account requests. Try again in $seconds seconds."
+    }
+}
+
 private fun CliktCommand.printStatus(status: AccountStatus, json: Boolean) {
-    echo(if (json) ObjectMapper().writeValueAsString(status) else status.message() ?: when (status.state()) {
+    if (json) { echo(ObjectMapper().writeValueAsString(status)); return }
+    echo(status.message() ?: when (status.state()) {
         "signed_in" -> "Signed in as ${status.displayName() ?: "Fluxzero account"}."
         "signing_in" -> "Finish signing in in your browser."
         "sign_in_required" -> "Sign in again when you need Cloud access. Local development is available."
         "unavailable" -> "Account information is unavailable. You can keep working locally."
         else -> "Signed out. Local development is available."
     })
+    status.retryAt()?.let { echo(retryMessage(it)) }
 }

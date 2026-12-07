@@ -242,6 +242,60 @@ class LocalAccountServiceTest {
         assertEquals(1, store.values.size());
     }
 
+    @Test void refreshWaitsAcrossSurfacesWithoutTrafficOrCredentialLoss() throws Exception {
+        start(true);
+        login();
+        expireProjectionAndSecret();
+        var key = new AccountRepository(configuration).read().credentialKey();
+        var stop = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var all = new AtomicInteger();
+        for (var context : testRoutes) context.getFilters().add(new com.sun.net.httpserver.Filter() {
+            public String description() { return "Count issuer requests"; }
+            public void doFilter(com.sun.net.httpserver.HttpExchange exchange, Chain chain) throws java.io.IOException {
+                all.incrementAndGet();
+                if (context.getPath().equals("/token") && stop.get()) {
+                    exchange.getResponseHeaders().set("Retry-After", "3");
+                    byte[] body = "Too Many Requests".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(429, body.length);
+                    try (var out = exchange.getResponseBody()) { out.write(body); }
+                } else chain.doFilter(exchange);
+            }
+        });
+        var error = assertThrows(AccountException.class, service::refresh);
+        assertEquals("rate_limited", error.code());
+        int before = all.get();
+        try (var second = new LocalAccountService(configuration, store, uri -> fail("Early retry opened a browser"))) {
+            assertEquals("signed_in", second.status().state());
+            assertEquals(error.retryAt(), second.status().retryAtByAction().get("refresh"));
+            assertEquals(key, new AccountRepository(configuration).read().credentialKey());
+            assertEquals(error.retryAt(), assertThrows(AccountException.class, second::refresh).retryAt());
+            assertThrows(AccountException.class, second::startLogin);
+            assertThrows(AccountException.class, () -> second.checkSession(false));
+            assertEquals(before, all.get());
+            stop.set(false);
+            Thread.sleep(Math.max(0, error.retryAt() - System.currentTimeMillis()));
+            assertEquals("signed_in", second.refresh().state());
+            assertEquals(1, refreshes.get(), "Exactly one token request after the manual retry");
+            assertNull(second.status().retryAt());
+        }
+    }
+
+    @Test void logoutKeepsTheCredentialWhenRevocationIsRateLimited() throws Exception {
+        start(true);
+        login();
+        idp.removeContext("/revoke");
+        idp.createContext("/revoke", exchange -> {
+            exchange.getResponseHeaders().set("Retry-After", "30");
+            reply(exchange, 429, Map.of("error", "invalid_grant"));
+        });
+        assertEquals("rate_limited", assertThrows(AccountException.class, service::logout).code());
+        assertEquals("signed_in", service.status().state());
+        assertTrue(service.status().retryAtByAction().containsKey("logout"));
+        assertFalse(service.status().retryAtByAction().containsKey("check"));
+        assertEquals(1, store.values.size());
+        assertEquals("signed_in", service.checkSession(false).state());
+    }
+
     @Test void concurrentRefreshUsesOneRequestAndOtherProcessesObserveTheSavedResult() throws Exception {
         start(true); login(); expireProjectionAndSecret();
         tokenEntered.set(new CountDownLatch(1)); tokenRelease.set(new CountDownLatch(1));
@@ -411,22 +465,28 @@ class LocalAccountServiceTest {
         return new AccountConfiguration("test", issuer, "fz-test", "", issuer.resolve("/account"), directory, true, Duration.ofSeconds(10));
     }
 
+    private final java.util.List<com.sun.net.httpserver.HttpContext> testRoutes = new java.util.ArrayList<>();
+
+    private void route(String path, com.sun.net.httpserver.HttpHandler handler) {
+        testRoutes.add(idp.createContext(path, handler));
+    }
+
     private void start(boolean renewable) throws Exception {
         signingKey = KeyPairGenerator.getInstance("RSA").generateKeyPair();
         idp = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         idp.setExecutor(java.util.concurrent.Executors.newCachedThreadPool(r -> { var t = new Thread(r); t.setDaemon(true); return t; }));
         URI issuer = URI.create("http://127.0.0.1:" + idp.getAddress().getPort());
         configuration = config(issuer);
-        idp.createContext("/.well-known/openid-configuration", exchange -> reply(exchange, 200, Map.of(
+        route("/.well-known/openid-configuration", exchange -> reply(exchange, 200, Map.of(
                 "issuer", issuer.toString(), "authorization_endpoint", issuer + "/authorize", "token_endpoint", issuer + "/token",
                 "jwks_uri", issuer + "/jwks", "revocation_endpoint", issuer + "/revoke", "userinfo_endpoint", issuer + "/userinfo")));
-        idp.createContext("/jwks", exchange -> {
+        route("/jwks", exchange -> {
             var rsa = (RSAPublicKey) signingKey.getPublic();
             reply(exchange, 200, Map.of("keys", java.util.List.of(Map.of("kty", "RSA", "kid", "test", "alg", "RS256",
                     "n", unsigned(rsa.getModulus()), "e", unsigned(rsa.getPublicExponent())))));
         });
-        idp.createContext("/revoke", exchange -> reply(exchange, 200, Map.of()));
-        idp.createContext("/userinfo", exchange -> {
+        route("/revoke", exchange -> reply(exchange, 200, Map.of()));
+        route("/userinfo", exchange -> {
             assertEquals("DPoP access-secret", exchange.getRequestHeaders().getFirst("Authorization"));
             String proof = exchange.getRequestHeaders().getFirst("DPoP");
             var claims = AccountHttp.JSON.readTree(java.util.Base64.getUrlDecoder().decode(proof.split("\\.")[1]));
@@ -434,7 +494,7 @@ class LocalAccountServiceTest {
             assertEquals("GET", claims.path("htm").asText());
             reply(exchange, sessionRevoked.get() ? 401 : 200, sessionRevoked.get() ? Map.of("error", "invalid_token") : Map.of("sub", subject.get()));
         });
-        idp.createContext("/token", exchange -> {
+        route("/token", exchange -> {
             requests.incrementAndGet();
             Map<String, String> form = query(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             assertNotNull(exchange.getRequestHeaders().getFirst("DPoP"));
