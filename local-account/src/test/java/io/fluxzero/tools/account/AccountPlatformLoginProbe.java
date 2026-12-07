@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Synthetic loopback issuer and callback driver. Never contacts a live identity provider or sends mail. */
@@ -31,14 +32,19 @@ public final class AccountPlatformLoginProbe {
         var store = SecureCredentialStore.system();
         var authorization = new AtomicReference<Map<String, String>>();
         var revoked = new AtomicBoolean();
+        var refreshRequests = new AtomicInteger();
+        var discoveries = new AtomicInteger();
         KeyPair signingKey = KeyPairGenerator.getInstance("RSA").generateKeyPair();
         HttpServer issuer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         URI origin = URI.create("http://127.0.0.1:" + issuer.getAddress().getPort());
         var configuration = new AccountConfiguration("synthetic-platform", origin, "synthetic-native", "",
                 origin.resolve("/account"), directory, true, Duration.ofSeconds(15));
-        issuer.createContext("/.well-known/openid-configuration", request -> reply(request, Map.of(
+        issuer.createContext("/.well-known/openid-configuration", request -> {
+            discoveries.incrementAndGet();
+            reply(request, Map.of(
                 "issuer", origin.toString(), "authorization_endpoint", origin + "/authorize", "token_endpoint", origin + "/token",
-                "jwks_uri", origin + "/keys", "revocation_endpoint", origin + "/revoke", "userinfo_endpoint", origin + "/userinfo")));
+                "jwks_uri", origin + "/keys", "revocation_endpoint", origin + "/revoke", "userinfo_endpoint", origin + "/userinfo"));
+        });
         issuer.createContext("/keys", request -> {
             var rsa = (RSAPublicKey) signingKey.getPublic();
             reply(request, Map.of("keys", List.of(Map.of("kty", "RSA", "kid", "synthetic", "alg", "RS256",
@@ -50,6 +56,12 @@ public final class AccountPlatformLoginProbe {
             require(request.getRequestHeaders().getFirst("DPoP") != null, "Token request has no proof");
             if (!refresh) require(AccountCrypto.hash(form.get("code_verifier")).equals(authorization.get().get("code_challenge")), "PKCE mismatch");
             else require(form.get("refresh_token").equals("synthetic-refresh"), "Refresh mismatch");
+            if (refresh && refreshRequests.incrementAndGet() == 1) {
+                request.getResponseHeaders().set("Retry-After", "3");
+                request.sendResponseHeaders(429, -1);
+                request.close();
+                return;
+            }
             reply(request, Map.of("access_token", "synthetic-access", "refresh_token", "synthetic-refresh",
                     "token_type", "DPoP", "expires_in", refresh ? 300 : 1,
                     "id_token", identity(signingKey, origin, refresh ? null : authorization.get().get("nonce"))));
@@ -86,7 +98,17 @@ public final class AccountPlatformLoginProbe {
                 while (Instant.now().getEpochSecond() < restarted.status().expiresAt()) {
                     require(Instant.now().isBefore(deadline), "Synthetic token did not expire"); Thread.sleep(20);
                 }
+                long retryAt = expectRateLimit(restarted);
+                int before = discoveries.get();
+                try (var next = new LocalAccountService(configuration, store, callbackDriver)) {
+                    require(next.status().state().equals("signed_in"), "429 removed the account");
+                    require(next.status().retryAtByAction().get("refresh") == retryAt, "Missing shared retry deadline");
+                    require(expectRateLimit(next) == retryAt, "Early retry extended the wait");
+                    require(discoveries.get() == before && refreshRequests.get() == 1, "Early retry contacted issuer");
+                }
+                Thread.sleep(Math.max(0, retryAt - System.currentTimeMillis()));
                 var renewed = restarted.refresh();
+                require(refreshRequests.get() == 2, "Expected a single manual retry after the deadline");
                 require(renewed.state().equals("signed_in") && renewed.expiresAt() > Instant.now().plusSeconds(100).getEpochSecond(), "Refresh failed");
                 require(restarted.checkSession(false).state().equals("signed_in"), "Restarted session verification failed");
                 require(restarted.logout().state().equals("signed_out") && revoked.get(), "Local/online logout failed");
@@ -102,6 +124,15 @@ public final class AccountPlatformLoginProbe {
             }
         }
     }
+    private static long expectRateLimit(LocalAccountService service) {
+        try { service.refresh(); }
+        catch (AccountException failure) {
+            require("rate_limited".equals(failure.code()) && failure.retryAt() != null, "Missing retry deadline");
+            return failure.retryAt();
+        }
+        throw new AssertionError("Expected this refresh to be rate limited");
+    }
+
     private static void require(boolean condition, String message) { if (!condition) throw new AssertionError(message); }
     private static String identity(KeyPair key, URI issuer, String nonce) {
         try {

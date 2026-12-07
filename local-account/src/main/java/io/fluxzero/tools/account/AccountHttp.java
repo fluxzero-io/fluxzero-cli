@@ -24,26 +24,38 @@ final class AccountHttp implements AutoCloseable {
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
+    private final AccountRateLimits limits;
+
+    AccountHttp(AccountRateLimits limits) { this.limits = limits; }
+
     record Reply(int status, JsonNode body, String nonce) {}
 
-    Reply get(URI uri) { return send(HttpRequest.newBuilder(uri).GET().build()); }
+    Reply get(AccountRateLimits.Route route, URI uri) { return send(route, HttpRequest.newBuilder(uri).GET().build()); }
 
     Reply get(URI uri, String accessToken, String proof) {
-        return send(HttpRequest.newBuilder(uri).header("Authorization", "DPoP " + accessToken)
+        return send(AccountRateLimits.Route.USER_INFO, HttpRequest.newBuilder(uri).header("Authorization", "DPoP " + accessToken)
                 .header("DPoP", proof).GET().build());
     }
 
-    Reply post(URI uri, Map<String, String> fields, String proof) {
+    Reply post(AccountRateLimits.Route route, URI uri, Map<String, String> fields, String proof) {
         var builder = HttpRequest.newBuilder(uri).header("Content-Type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form(fields)));
         if (proof != null) builder.header("DPoP", proof);
-        return send(builder.build());
+        return send(route, builder.build());
     }
 
-    private Reply send(HttpRequest request) {
-        var future = client.sendAsync(request, ignored -> new LimitedBody());
+    private Reply send(AccountRateLimits.Route route, HttpRequest request) {
+        long startedAt = limits.requireAvailable(route);
+        var future = client.sendAsync(request, info -> info.statusCode() == 429
+                ? HttpResponse.BodySubscribers.mapping(HttpResponse.BodySubscribers.ofInputStream(), stream -> {
+                    try { stream.close(); } catch (java.io.IOException ignored) {}
+                    return new byte[0];
+                }) : new LimitedBody());
         try {
             var response = future.get(10, TimeUnit.SECONDS);
+            if (response.statusCode() == 429)
+                throw limits.limited(route, response.headers().firstValue("Retry-After").orElse(null));
+            if (response.statusCode() / 100 == 2) limits.succeeded(route, startedAt);
             byte[] bytes = response.body();
             JsonNode body;
             try { body = bytes.length == 0 ? JSON.createObjectNode() : JSON.readTree(bytes); }

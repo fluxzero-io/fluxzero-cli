@@ -12,7 +12,9 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AccountHttpTest {
-    @Test void interruptionCancelsAnInFlightRequestAndPreservesTheInterrupt() throws Exception {
+    @Test void interruptionCancelsAnInFlightRequestAndPreservesTheInterrupt(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var authority = URI.create("http://127.0.0.1");
+        var config = new AccountConfiguration("test", authority, "test", "", authority, directory, false, java.time.Duration.ofMinutes(1));
         var received = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var finished = new CountDownLatch(1);
@@ -26,10 +28,10 @@ class AccountHttpTest {
             finally { exchange.close(); }
         });
         server.start();
-        try (var http = new AccountHttp()) {
+        try (var http = new AccountHttp(new AccountRateLimits(config, java.time.Clock.systemUTC()))) {
             var endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/blocked");
             var worker = new Thread(() -> {
-                try { http.get(endpoint); }
+                try { http.get(AccountRateLimits.Route.DISCOVERY, endpoint); }
                 catch (AccountException error) { failure.set(error); interrupted.set(Thread.currentThread().isInterrupted()); }
                 finally { finished.countDown(); }
             }, "account-http-interruption-test");
