@@ -106,6 +106,7 @@ class LocalAccountServiceTest {
             awaitNoBrowserAction(other);
             assertEquals("signed_out", service.status().state());
             assertNull(service.status().message());
+            assertTrue(store.credentialDeleted.await(5, TimeUnit.SECONDS), "Expected native credential cleanup");
             assertTrue(store.values.isEmpty());
         }
     }
@@ -508,6 +509,7 @@ class LocalAccountServiceTest {
     }
     private static final class MemoryStore implements SecureCredentialStore {
         final Map<String, byte[]> values = new ConcurrentHashMap<>();
+        final CountDownLatch credentialDeleted = new CountDownLatch(1);
         final AtomicInteger reads = new AtomicInteger(), writes = new AtomicInteger();
         boolean locked, failAfterWrite, readLocked;
         public Optional<byte[]> read(String key, boolean interactive) {
@@ -521,6 +523,8 @@ class LocalAccountServiceTest {
             values.put(key, value.clone());
             if (failAfterWrite) {failAfterWrite = false;throw new AccountException("storage_unavailable", "Secure storage could not confirm the update.");}
         }
-        public void delete(String key, boolean interactive) { values.remove(key); }
+        public void delete(String key, boolean interactive) {
+            if (values.remove(key) != null) credentialDeleted.countDown();
+        }
     }
 }
