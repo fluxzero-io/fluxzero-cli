@@ -12,6 +12,33 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AccountHttpTest {
+    @Test void rateLimitHeadersAreUsableBeforeTheResponseBodyCompletes(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var headersSent = new CountDownLatch(1);
+        var releaseBody = new CountDownLatch(1);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/token", exchange -> {
+            exchange.getRequestBody().transferTo(java.io.OutputStream.nullOutputStream());
+            exchange.getResponseHeaders().set("Retry-After", "3");
+            exchange.sendResponseHeaders(429, 0);
+            exchange.getResponseBody().flush();
+            headersSent.countDown();
+            try { releaseBody.await(); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            finally { exchange.close(); }
+        });
+        server.start();
+        URI uri = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/token");
+        var config = new AccountConfiguration("test", uri, "test", "", uri, directory, false, java.time.Duration.ofMinutes(1));
+        try (var http = new AccountHttp(new AccountRateLimits(config, java.time.Clock.systemUTC()))) {
+            var failure = java.util.concurrent.CompletableFuture.supplyAsync(() -> assertThrows(AccountException.class,
+                    () -> http.post(AccountRateLimits.Route.TOKEN, uri, java.util.Map.of("grant_type", "test"), null)));
+            assertTrue(headersSent.await(5, TimeUnit.SECONDS));
+            var limit = failure.get(3, TimeUnit.SECONDS);
+            assertEquals("rate_limited", limit.code());
+            assertNotNull(limit.retryAt());
+        } finally { releaseBody.countDown(); server.stop(0); }
+    }
+
     @Test void interruptionCancelsAnInFlightRequestAndPreservesTheInterrupt(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
         var authority = URI.create("http://127.0.0.1");
         var config = new AccountConfiguration("test", authority, "test", "", authority, directory, false, java.time.Duration.ofMinutes(1));

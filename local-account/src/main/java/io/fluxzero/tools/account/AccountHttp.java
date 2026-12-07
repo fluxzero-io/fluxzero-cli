@@ -44,19 +44,23 @@ final class AccountHttp implements AutoCloseable {
         return send(route, builder.build());
     }
 
+    private record Body(byte[] bytes, java.io.InputStream rejectedStream) {}
+
     private Reply send(AccountRateLimits.Route route, HttpRequest request) {
         long startedAt = limits.requireAvailable(route);
         var future = client.sendAsync(request, info -> info.statusCode() == 429
-                ? HttpResponse.BodySubscribers.mapping(HttpResponse.BodySubscribers.ofInputStream(), stream -> {
-                    try { stream.close(); } catch (java.io.IOException ignored) {}
-                    return new byte[0];
-                }) : new LimitedBody());
+                ? HttpResponse.BodySubscribers.mapping(HttpResponse.BodySubscribers.ofInputStream(), stream -> new Body(null, stream))
+                : HttpResponse.BodySubscribers.mapping(new LimitedBody(), bytes -> new Body(bytes, null)));
         try {
             var response = future.get(10, TimeUnit.SECONDS);
-            if (response.statusCode() == 429)
-                throw limits.limited(route, response.headers().firstValue("Retry-After").orElse(null));
+            if (response.statusCode() == 429) {
+                // Capture the header before closing the body. Closing inside the subscriber can cancel the response.
+                try (var ignored = response.body().rejectedStream()) {
+                    throw limits.limited(route, response.headers().firstValue("Retry-After").orElse(null));
+                }
+            }
             if (response.statusCode() / 100 == 2) limits.succeeded(route, startedAt);
-            byte[] bytes = response.body();
+            byte[] bytes = response.body().bytes();
             JsonNode body;
             try { body = bytes.length == 0 ? JSON.createObjectNode() : JSON.readTree(bytes); }
             catch (Exception e) { throw new AccountException("service_unavailable", "The account service could not complete this request. Try again shortly."); }

@@ -254,6 +254,7 @@ class LocalAccountServiceTest {
             public void doFilter(com.sun.net.httpserver.HttpExchange exchange, Chain chain) throws java.io.IOException {
                 all.incrementAndGet();
                 if (context.getPath().equals("/token") && stop.get()) {
+                    exchange.getRequestBody().transferTo(java.io.OutputStream.nullOutputStream());
                     exchange.getResponseHeaders().set("Retry-After", "3");
                     byte[] body = "Too Many Requests".getBytes(StandardCharsets.UTF_8);
                     exchange.sendResponseHeaders(429, body.length);
