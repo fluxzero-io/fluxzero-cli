@@ -18,7 +18,7 @@ dependencies {
     implementation("io.ktor:ktor-server-status-pages:3.6.2")
     
     // Logging implementation
-    implementation("ch.qos.logback:logback-classic:1.6.8")
+    implementation("ch.qos.logback:logback-classic:1.6.10")
     implementation("org.apache.commons:commons-compress:1.28.0")
     
     // Testing dependencies
