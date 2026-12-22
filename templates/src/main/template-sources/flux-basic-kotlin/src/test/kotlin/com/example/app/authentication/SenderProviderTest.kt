@@ -38,8 +38,8 @@ class SenderProviderTest {
                 mapOf("email" to "user@example.com"))), request)
             val withoutProfile = mapper.map(FluxzeroOidcUser(OidcUser("https://issuer.example", "subject-user",
                 emptyMap<String, Any>())), request)
-            val emailProfile = Fluxzero.loadAggregate(withoutName.userId, UserProfile::class.java).get()!!
-            val subjectProfile = Fluxzero.loadAggregate(withoutProfile.userId, UserProfile::class.java).get()!!
+            val emailProfile = Fluxzero.loadModel(withoutName.userId).get()!!
+            val subjectProfile = Fluxzero.loadModel(withoutProfile.userId).get()!!
             assertEquals("user@example.com", emailProfile.details.name)
             assertEquals("subject-user", subjectProfile.details.name)
             assertNull(subjectProfile.details.email)
@@ -82,10 +82,10 @@ class SenderProviderTest {
             val profile = response.get().getPayloadAs<UserProfile>(UserProfile::class.java)
             val userId = profile.userId
             assertNull(profile.role, "An IDP identity must not grant application roles")
-            loggedIn.givenAppliedEvents(userId, SetRole(userId, Role.ADMIN))
+            loggedIn.givenCommands(SetRole(userId, Role.ADMIN))
                 .whenWebRequest(get("/api/me"))
                 .expectWebResult { it.getPayloadAs<UserProfile>(UserProfile::class.java).role == Role.ADMIN }
-                .andThen().givenAppliedEvents(userId, SetRole(userId, null))
+                .andThen().givenCommands(SetRole(userId, null))
                 .whenWebRequest(get("/api/me"))
                 .expectWebResult { it.getPayloadAs<UserProfile>(UserProfile::class.java).role == null }
                 .andThen().whenWebRequest(get("/api/me").toBuilder().header("Authorization", "Bearer invalid").build())

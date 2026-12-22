@@ -16,7 +16,7 @@ import org.springframework.test.annotation.DirtiesContext.ClassMode.AFTER_EACH_T
 class SpringTest {
 
     @Autowired
-    lateinit var testFixture: TestFixture
+    lateinit var fixture: TestFixture
 
     @AfterEach
     fun shutDownFixture() {
@@ -25,13 +25,13 @@ class SpringTest {
 
     @Test
     fun createUser() {
-        testFixture.whenCommand("/user/create-user.json")
+        fixture.whenCommand("/user/create-user.json")
             .expectEvents("/user/create-user.json")
     }
 
     @Test
     fun getUsers() {
-        testFixture.givenCommands("/user/create-user.json")
+        fixture.givenCommands("/user/create-user.json")
             .whenQuery(GetUsers())
             .expectResult { r: List<UserProfile> -> r.size == 1 }
     }

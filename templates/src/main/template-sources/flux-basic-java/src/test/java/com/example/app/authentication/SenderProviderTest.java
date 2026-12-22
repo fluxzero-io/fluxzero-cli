@@ -4,7 +4,6 @@ import com.example.app.user.api.SetRole;
 import io.fluxzero.common.ThrowingPredicate;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
-import com.example.app.user.api.UserId;
 import com.example.app.user.api.model.UserProfile;
 import io.fluxzero.idp.bff.OidcIntegration;
 import io.fluxzero.idp.bff.FluxzeroOidcUser;
@@ -64,10 +63,10 @@ class SenderProviderTest {
             UserProfile profile = response.get().getPayloadAs(UserProfile.class);
             UserId userId = profile.userId();
             assertNull(profile.role(), "An IDP identity must not grant application roles");
-            loggedIn.givenAppliedEvents(userId, new SetRole(userId, Role.ADMIN))
+            loggedIn.givenCommands(new SetRole(userId, Role.ADMIN))
                     .whenWebRequest(get("/api/me"))
                     .expectWebResult(r -> r.<UserProfile>getPayloadAs(UserProfile.class).role() == Role.ADMIN)
-                    .andThen().givenAppliedEvents(userId, new SetRole(userId, null))
+                    .andThen().givenCommands(new SetRole(userId, null))
                     .whenWebRequest(get("/api/me"))
                     .expectWebResult(r -> r.<UserProfile>getPayloadAs(UserProfile.class).role() == null)
                     .andThen().whenWebRequest(get("/api/me").toBuilder().header("Authorization", "Bearer invalid").build())
@@ -84,8 +83,8 @@ class SenderProviderTest {
                     Map.of("email", "user@example.com"))), request);
             var withoutProfile = mapper.map(new FluxzeroOidcUser(new OidcUser("https://issuer.example", "subject-user",
                     Map.of())), request);
-            var emailProfile = Fluxzero.loadAggregate(withoutName.userId(), UserProfile.class).get();
-            var subjectProfile = Fluxzero.loadAggregate(withoutProfile.userId(), UserProfile.class).get();
+            var emailProfile = Fluxzero.loadModel(withoutName.userId()).get();
+            var subjectProfile = Fluxzero.loadModel(withoutProfile.userId()).get();
             assertEquals("user@example.com", emailProfile.details().name());
             assertEquals("subject-user", subjectProfile.details().name());
             assertNull(subjectProfile.details().email());

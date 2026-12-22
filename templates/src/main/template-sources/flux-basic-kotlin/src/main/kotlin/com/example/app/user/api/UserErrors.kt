@@ -1,9 +1,7 @@
 package com.example.app.user.api
 
-import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException
 
-interface UserErrors {
-    companion object {
-        val unauthorized: UnauthorizedException = UnauthorizedException("Not authorized to perform this operation")
-    }
+object UserErrors {
+    val notYourProfile = IllegalCommandException("You can only register your own profile")
 }

@@ -1,7 +1,6 @@
 package com.example.app.authentication;
 
-import com.example.app.user.api.CreateUser;
-import com.example.app.user.api.UserId;
+import com.example.app.user.api.RegisterUser;
 import com.example.app.user.api.model.UserDetails;
 import com.example.app.user.api.model.UserProfile;
 import io.fluxzero.idp.client.JwtClaims;
@@ -17,20 +16,21 @@ final class AppUsers {
                 claims.json().path("email").asText(null));
     }
 
+    /**
+     * Returns the application user of a signed-in person. A person who signs in for the first time registers a
+     * profile without a role. Keep that only when anyone who can sign in may have an account.
+     */
     static Sender ensureAppUser(String issuer, String subject, String name, String email) {
         UserId userId = new UserId(Fluxzero.idForName(issuer + "\n" + subject));
-        UserProfile userProfile = Fluxzero.loadAggregate(userId, UserProfile.class).get();
-        if (userProfile == null) {
-            Fluxzero.sendCommandAndWait(Message.asMessage(new CreateUser(
-                    userId,
-                    new UserDetails(displayName(subject, name, email), email),
-                    null)).addUser(Sender.system));
-            userProfile = Fluxzero.loadAggregate(userId, UserProfile.class).get();
+        UserProfile profile = Fluxzero.loadModel(userId).get();
+        if (profile == null) {
+            // The request has no sender yet, so the person registers as the user they are about to become.
+            Fluxzero.sendCommandAndWait(new Message(
+                    new RegisterUser(userId, new UserDetails(displayName(subject, name, email), email)))
+                                                .addUser(new Sender(userId, null)));
+            profile = Fluxzero.loadModel(userId).get();
         }
-        return Sender.builder()
-                .userId(userId)
-                .userRole(userProfile == null ? null : userProfile.role())
-                .build();
+        return new Sender(userId, profile == null ? null : profile.role());
     }
 
     private static String displayName(String subject, String name, String email) {

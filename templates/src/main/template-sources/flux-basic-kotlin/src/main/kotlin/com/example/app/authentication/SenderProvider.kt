@@ -1,7 +1,5 @@
 package com.example.app.authentication
 
-import com.example.app.user.api.UserId
-import com.example.app.user.api.model.UserProfile
 import io.fluxzero.common.MessageType
 import io.fluxzero.idp.client.JwtClaims
 import io.fluxzero.idp.client.TokenValidationException
@@ -11,51 +9,35 @@ import io.fluxzero.sdk.Fluxzero
 import io.fluxzero.sdk.common.HasMessage
 import io.fluxzero.sdk.common.serialization.DeserializingMessage
 import io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider
-import io.fluxzero.sdk.tracking.handling.authentication.RefreshingUserProvider
+import io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById
 import io.fluxzero.sdk.tracking.handling.authentication.User
 import io.fluxzero.sdk.web.WebRequest
 
 /**
- * Maps authenticated requests to the application's domain user type.
+ * Makes a [Sender] from a user ID, and names the system user.
  *
- * This class deliberately lives in the application instead of the IDP client module. Fluxzero can
- * provide the OIDC protocol helpers, but deciding how a subject becomes a Sender, which aggregate is
- * loaded, and which role is assigned is domain-specific.
+ * Because of [ResolvesUsersById] a message stores only the ID of its sender. [getUserById] loads the user each
+ * time a message is handled, so a changed role counts from the next message on.
+ *
+ * Browser requests are authenticated by the BFF library and mapped by [AppOidcUserMapper]. Without that library,
+ * a web request with a bearer access token is validated here.
  */
-open class SenderProvider : AbstractUserProvider(Sender::class.java), RefreshingUserProvider<Sender> {
+open class SenderProvider : AbstractUserProvider(Sender::class.java), ResolvesUsersById {
+
+    override fun getUserById(id: Any): User {
+        val userId = UserId(id.toString())
+        // An ID without a profile gives a user without a role: signed in, but refused wherever a role is required.
+        return Sender(userId, Fluxzero.loadModel(userId).get()?.role)
+    }
+
+    override fun getSystemUser(): User = Sender.system
 
     override fun fromMessage(message: HasMessage): User? {
-        if (message is DeserializingMessage && message.messageType == MessageType.WEBREQUEST) {
-            val explicitUser = super.fromMessage(message)
-            if (explicitUser != null) {
-                return explicitUser
-            }
-            return bearerToken(message)
-                ?.let { senderFromBearerToken(it) }
-                ?.let { refreshUser(it, message) }
+        val user = super.fromMessage(message)
+        if (user == null && message is DeserializingMessage && message.messageType == MessageType.WEBREQUEST) {
+            return bearerToken(message)?.let { senderFromBearerToken(it) }
         }
-        return super.fromMessage(message)
-    }
-
-    override fun getUserById(userId: Any): Sender {
-        val userProfile = Fluxzero.loadAggregate(userId, UserProfile::class.java).get()
-        if (userProfile == null) {
-            //return a new unprivileged user if the user doesn't exist yet
-            val uId = userId as? UserId ?: UserId(userId.toString())
-            return Sender(userId = uId, userRole = null)
-        }
-        return Sender(userId = userProfile.userId, userRole = userProfile.role)
-    }
-
-    override fun getSystemUser(): User? {
-        return Sender.system
-    }
-
-    override fun refreshUser(user: Sender?, message: HasMessage?): Sender? {
-        return when (user) {
-            null -> null
-            else -> getUserById(user.userId)
-        }
+        return user
     }
 
     private fun bearerToken(message: DeserializingMessage): String? {

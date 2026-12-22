@@ -1,0 +1,7 @@
+{
+  "@class" : "RegisterUser",
+  "userId": "viewer",
+  "details": {
+    "name": "The viewer"
+  }
+}
