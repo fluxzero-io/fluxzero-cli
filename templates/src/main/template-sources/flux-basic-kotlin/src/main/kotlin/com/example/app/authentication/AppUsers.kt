@@ -2,16 +2,10 @@ package com.example.app.authentication
 
 import com.example.app.user.api.RegisterUser
 import com.example.app.user.api.model.UserDetails
-import io.fluxzero.idp.client.JwtClaims
 import io.fluxzero.sdk.Fluxzero
 import io.fluxzero.sdk.common.Message
 
 internal object AppUsers {
-
-    fun ensureAppUser(claims: JwtClaims): Sender = ensureAppUser(
-        claims.issuer(), claims.subject(), claims.json().path("name").asText(null),
-        claims.json().path("email").asText(null)
-    )
 
     /**
      * Returns the application user of a signed-in person. A person who signs in for the first time registers a

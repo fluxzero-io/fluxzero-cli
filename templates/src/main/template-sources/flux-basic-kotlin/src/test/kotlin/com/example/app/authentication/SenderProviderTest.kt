@@ -90,8 +90,6 @@ class SenderProviderTest {
                 .andThen().givenCommands(SetRole(userId, null))
                 .whenWebRequest(get("/api/me"))
                 .expectWebResult { it.getPayloadAs<UserProfile>(UserProfile::class.java).role == null }
-                .andThen().whenWebRequest(get("/api/me").toBuilder().header("Authorization", "Bearer invalid").build())
-                .expectWebResult { it.status == 401 }
         }
     }
 

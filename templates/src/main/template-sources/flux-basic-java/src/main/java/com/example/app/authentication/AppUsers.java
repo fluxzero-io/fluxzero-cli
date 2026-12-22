@@ -3,17 +3,11 @@ package com.example.app.authentication;
 import com.example.app.user.api.RegisterUser;
 import com.example.app.user.api.model.UserDetails;
 import com.example.app.user.api.model.UserProfile;
-import io.fluxzero.idp.client.JwtClaims;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 
 final class AppUsers {
     private AppUsers() {
-    }
-
-    static Sender ensureAppUser(JwtClaims claims) {
-        return ensureAppUser(claims.issuer(), claims.subject(), claims.json().path("name").asText(null),
-                claims.json().path("email").asText(null));
     }
 
     /**
