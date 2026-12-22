@@ -37,7 +37,7 @@ who can sign in may have an account.
 
 `SenderProvider` implements `ResolvesUsersById`: a message stores only the ID of its sender, and the provider
 loads the role from the `UserProfile` each time a message is handled. A changed role therefore counts from the
-next message on. Without the BFF library, `SenderProvider` also accepts explicit bearer tokens.
+next message on.
 The `io.fluxzero.idp:test-support` dependency supplies the issuer for focused authentication tests.
 
 Set `fluxzero.auth.oidc.disabled=true` to opt out. A custom callback path via
