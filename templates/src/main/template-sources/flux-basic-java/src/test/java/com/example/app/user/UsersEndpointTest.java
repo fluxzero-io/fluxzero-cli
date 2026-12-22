@@ -5,6 +5,9 @@ import com.example.app.authentication.UserId;
 import com.example.app.user.api.CreateUser;
 import com.example.app.user.api.model.UserProfile;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.authentication.UnauthenticatedException;
+import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
+import io.fluxzero.sdk.tracking.handling.authentication.User;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -18,6 +21,18 @@ class UsersEndpointTest {
         fixture.whenPostByUser(Sender.system, "/api/users", "/user/create-user-request.json")
                 .expectResult(UserId.class)
                 .expectEvents(CreateUser.class);
+    }
+
+    @Test
+    void onlyAdminsCreateUsers() {
+        fixture.whenPostByUser("viewer", "/api/users", "/user/create-user-request.json")
+                .expectExceptionalResult(UnauthorizedException.class);
+    }
+
+    @Test
+    void requestWithoutUserIsRefused() {
+        fixture.whenGetByUser((User) null, "/api/users")
+                .expectExceptionalResult(UnauthenticatedException.class);
     }
 
     @Test

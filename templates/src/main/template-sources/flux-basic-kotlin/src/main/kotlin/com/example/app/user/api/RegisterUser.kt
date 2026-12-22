@@ -16,6 +16,7 @@ data class RegisterUser(
     @field:NotNull val userId: UserId,
     @field:NotNull @field:Valid val details: UserDetails
 ) {
+    /** The command carries the user ID because it is the ID of the profile; this rule ties it to the sender. */
     @AssertLegal
     fun assertOwnProfile(senderId: UserId) {
         if (userId != senderId) {

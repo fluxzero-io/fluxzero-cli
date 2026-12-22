@@ -50,6 +50,7 @@ class UserTest {
     void registeringAgainChangesNothing() {
         fixture.givenCommands("/user/create-admin.json")
                 .whenCommandByUser("admin", "/user/register-admin.json")
+                .expectSuccessfulResult()
                 .expectNoEvents();
     }
 

@@ -14,6 +14,7 @@ import jakarta.validation.constraints.NotNull;
  * assigns a role with {@link SetRole}.
  */
 public record RegisterUser(@NotNull UserId userId, @NotNull @Valid UserDetails details) {
+    /** The command carries the user ID because it is the ID of the profile; this rule ties it to the sender. */
     @AssertLegal
     void assertOwnProfile(UserId senderId) {
         if (!userId.equals(senderId)) {
