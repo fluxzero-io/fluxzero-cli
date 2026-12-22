@@ -1,6 +1,5 @@
 package com.example.app.user
 
-import com.example.app.authentication.RequiresRole
 import com.example.app.authentication.UserId
 import com.example.app.user.api.CreateUser
 import com.example.app.user.api.GetUsers
@@ -14,7 +13,6 @@ import io.fluxzero.sdk.web.Path
 import org.springframework.stereotype.Component
 
 @Component
-@RequiresRole
 @Path("/api")
 @ApiDoc(tags = ["Users"], description = "User profile endpoints.")
 class UsersEndpoint {

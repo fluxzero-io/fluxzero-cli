@@ -90,9 +90,9 @@ class SenderProviderTest {
                 })
                 .whenQuery(new GetUsers())
                 .expectResult(users -> users.stream().allMatch(user -> user.role() == null)
-                                       && users.stream().map(UserProfile::details).collect(Collectors.toSet()).equals(Set.of(
-                        new UserDetails("user@example.com", "user@example.com"),
-                        new UserDetails("subject-user", null))));
+                                       && users.stream().map(UserProfile::details).collect(Collectors.toSet())
+                                               .equals(Set.of(new UserDetails("user@example.com", "user@example.com"),
+                                                              new UserDetails("subject-user", null))));
     }
 
     // The stub serves HTTP payloads locally; the application still consumes asynchronous web requests.
