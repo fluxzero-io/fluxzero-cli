@@ -31,8 +31,13 @@ The BFF library owns login, encrypted shared sessions, refresh, CSRF and logout.
 `AppOidcUserMapper` implements `FluxzeroOidcUserMapper` and maps the verified `FluxzeroOidcUser` to the
 application's `Sender` using typed name and email accessors. It is discovered through
 `META-INF/services/io.fluxzero.idp.bff.OidcUserMapper`. The template ignores the request parameter;
-applications may use it for policies such as explicitly authorized impersonation. Current roles come
-from the application profile. `SenderProvider` continues to handle internal messages and explicit bearer tokens.
+applications may use it for policies such as explicitly authorized impersonation. A person who signs in for
+the first time registers a profile without a role, with the `RegisterUser` command; keep that only when anyone
+who can sign in may have an account.
+
+`SenderProvider` implements `ResolvesUsersById`: a message stores only the ID of its sender, and the provider
+loads the role from the `UserProfile` each time a message is handled. A changed role therefore counts from the
+next message on. Without the BFF library, `SenderProvider` also accepts explicit bearer tokens.
 The `io.fluxzero.idp:test-support` dependency supplies the issuer for focused authentication tests.
 
 Set `fluxzero.auth.oidc.disabled=true` to opt out. A custom callback path via
@@ -49,8 +54,22 @@ second wrapper build, test process, application, watcher, or continuous log comm
 - **GET** `/auth/<applicationId>/session` - Current BFF session and CSRF token
 - **POST** `/auth/<applicationId>/logout` - End the session, with origin and CSRF validation
 - **GET** `/api/me` - Current application profile
-- **GET** `/api/users` - List all users
-- **POST** `/api/users` - Create new user
+- **GET** `/api/users` - List users: all of them for an administrator, otherwise the own profile
+- **POST** `/api/users` - Create new user (administrators only)
+
+## The Example
+
+The `user` package shows the standard shape of a Fluxzero application:
+
+- `UserProfile` is a `@Model`: an immutable value with an `@EntityId` of its typed ID, `UserId`.
+- `CreateUser`, `RegisterUser` and `SetRole` are commands with an `@Apply` method. Fluxzero handles them without a
+  handler class, stores the result and publishes the command as event. `@RequiresRole` says who may send a
+  command, and an `@AssertLegal` method refuses one that is not allowed, with an error from `UserErrors`.
+- `GetUsers` is a query that handles itself and limits its result by the sender.
+- `UsersEndpoint` generates the ID, sends the command and returns the ID.
+- The tests give earlier commands as JSON files and expect events, results or errors.
+
+Source: `src/main/java/com/example/app/`.
 
 ## Testing
 

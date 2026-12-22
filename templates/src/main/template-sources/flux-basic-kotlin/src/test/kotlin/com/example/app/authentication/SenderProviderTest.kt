@@ -1,6 +1,8 @@
 package com.example.app.authentication
 
+import com.example.app.user.api.GetUsers
 import com.example.app.user.api.SetRole
+import com.example.app.user.api.model.UserDetails
 import io.fluxzero.common.ThrowingPredicate
 import io.fluxzero.common.serialization.JsonUtils
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer
@@ -30,21 +32,21 @@ import java.util.concurrent.atomic.AtomicReference
 
 class SenderProviderTest {
     @Test fun optionalProfileClaimsFallBackToEmailOrSubject() {
-        val fixture = TestFixture.create()
-        fixture.fluxzero.apply {
-            val mapper = AppOidcUserMapper()
-            val request = WebRequest.get("/api/me").build()
-            val withoutName = mapper.map(FluxzeroOidcUser(OidcUser("https://issuer.example", "email-user",
-                mapOf("email" to "user@example.com"))), request)
-            val withoutProfile = mapper.map(FluxzeroOidcUser(OidcUser("https://issuer.example", "subject-user",
-                emptyMap<String, Any>())), request)
-            val emailProfile = Fluxzero.loadAggregate(withoutName.userId, UserProfile::class.java).get()!!
-            val subjectProfile = Fluxzero.loadAggregate(withoutProfile.userId, UserProfile::class.java).get()!!
-            assertEquals("user@example.com", emailProfile.details.name)
-            assertEquals("subject-user", subjectProfile.details.name)
-            assertNull(subjectProfile.details.email)
-            assertNull(emailProfile.role)
-        }
+        val mapper = AppOidcUserMapper()
+        val request = WebRequest.get("/api/me").build()
+        TestFixture.create()
+            .given {
+                mapper.map(FluxzeroOidcUser(OidcUser("https://issuer.example", "email-user",
+                    mapOf("email" to "user@example.com"))), request)
+                mapper.map(FluxzeroOidcUser(OidcUser("https://issuer.example", "subject-user",
+                    emptyMap<String, Any>())), request)
+            }
+            .whenQuery(GetUsers())
+            .expectResult { users: List<UserProfile> ->
+                users.all { it.role == null } && users.map { it.details }.toSet() == setOf(
+                    UserDetails("user@example.com", "user@example.com"),
+                    UserDetails("subject-user", null))
+            }
     }
 
     @AfterEach fun reset() {
@@ -82,10 +84,10 @@ class SenderProviderTest {
             val profile = response.get().getPayloadAs<UserProfile>(UserProfile::class.java)
             val userId = profile.userId
             assertNull(profile.role, "An IDP identity must not grant application roles")
-            loggedIn.givenAppliedEvents(userId, SetRole(userId, Role.ADMIN))
+            loggedIn.givenCommands(SetRole(userId, Role.ADMIN))
                 .whenWebRequest(get("/api/me"))
                 .expectWebResult { it.getPayloadAs<UserProfile>(UserProfile::class.java).role == Role.ADMIN }
-                .andThen().givenAppliedEvents(userId, SetRole(userId, null))
+                .andThen().givenCommands(SetRole(userId, null))
                 .whenWebRequest(get("/api/me"))
                 .expectWebResult { it.getPayloadAs<UserProfile>(UserProfile::class.java).role == null }
                 .andThen().whenWebRequest(get("/api/me").toBuilder().header("Authorization", "Bearer invalid").build())

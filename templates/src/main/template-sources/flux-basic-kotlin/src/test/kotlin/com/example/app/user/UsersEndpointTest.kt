@@ -1,33 +1,48 @@
 package com.example.app.user
 
 import com.example.app.authentication.Sender
+import com.example.app.authentication.UserId
 import com.example.app.user.api.CreateUser
-import com.example.app.user.api.UserId
 import com.example.app.user.api.model.UserProfile
 import io.fluxzero.sdk.test.TestFixture
+import io.fluxzero.sdk.tracking.handling.authentication.UnauthenticatedException
+import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException
+import io.fluxzero.sdk.tracking.handling.authentication.User
 import org.junit.jupiter.api.Test
 
 class UsersEndpointTest {
 
-    private val testFixture = TestFixture.create(UsersEndpoint())
+    private val fixture = TestFixture.create(UsersEndpoint())
 
     @Test
     fun createUser() {
-        testFixture.whenPostByUser(Sender.system, "/api/users", "/user/create-user-request.json")
+        fixture.whenPostByUser(Sender.system, "/api/users", "/user/create-user-request.json")
             .expectResult(UserId::class.java)
             .expectEvents(CreateUser::class.java)
     }
 
     @Test
+    fun onlyAdminsCreateUsers() {
+        fixture.whenPostByUser("viewer", "/api/users", "/user/create-user-request.json")
+            .expectExceptionalResult(UnauthorizedException::class.java)
+    }
+
+    @Test
+    fun requestWithoutUserIsRefused() {
+        fixture.whenGetByUser(null as User?, "/api/users")
+            .expectExceptionalResult(UnauthenticatedException::class.java)
+    }
+
+    @Test
     fun getUsers() {
-        testFixture.givenPostByUser(Sender.system, "/api/users", "/user/create-user-request.json")
+        fixture.givenPostByUser(Sender.system, "/api/users", "/user/create-user-request.json")
             .whenGetByUser(Sender.system, "/api/users")
             .expectResult<List<UserProfile>> { r: List<UserProfile> -> r.size == 1 }
     }
 
     @Test
     fun openApiDocumentsUsersEndpoint() {
-        testFixture.whenGet("/api/openapi.json")
+        fixture.whenGet("/api/openapi.json")
             .expectWebResult { response ->
                 val payload: String = response.getPayloadAs(String::class.java)
                 response.status == 200 &&

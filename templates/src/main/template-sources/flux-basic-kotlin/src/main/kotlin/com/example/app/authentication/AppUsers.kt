@@ -1,9 +1,7 @@
 package com.example.app.authentication
 
-import com.example.app.user.api.CreateUser
-import com.example.app.user.api.UserId
+import com.example.app.user.api.RegisterUser
 import com.example.app.user.api.model.UserDetails
-import com.example.app.user.api.model.UserProfile
 import io.fluxzero.idp.client.JwtClaims
 import io.fluxzero.sdk.Fluxzero
 import io.fluxzero.sdk.common.Message
@@ -15,25 +13,22 @@ internal object AppUsers {
         claims.json().path("email").asText(null)
     )
 
+    /**
+     * Returns the application user of a signed-in person. A person who signs in for the first time registers a
+     * profile without a role. Keep that only when anyone who can sign in may have an account.
+     */
     fun ensureAppUser(issuer: String, subject: String, name: String?, email: String?): Sender {
         val userId = UserId(Fluxzero.idForName(issuer + "\n" + subject))
-        var userProfile = Fluxzero.loadAggregate(userId, UserProfile::class.java).get()
-        if (userProfile == null) {
+        var profile = Fluxzero.loadModel(userId).get()
+        if (profile == null) {
+            // The request has no sender yet, so the person registers as the user they are about to become.
             Fluxzero.sendCommandAndWait<Any?>(
-                Message.asMessage(
-                    CreateUser(
-                        userId = userId,
-                        details = UserDetails(displayName(subject, name, email), email),
-                        role = null
-                    )
-                ).addUser(Sender.system)
+                Message(RegisterUser(userId, UserDetails(displayName(subject, name, email), email)))
+                    .addUser(Sender(userId, null))
             )
-            userProfile = Fluxzero.loadAggregate(userId, UserProfile::class.java).get()
+            profile = Fluxzero.loadModel(userId).get()
         }
-        return Sender(
-            userId = userId,
-            userRole = userProfile?.role
-        )
+        return Sender(userId, profile?.role)
     }
 
     private fun displayName(subject: String, name: String?, email: String?): String =

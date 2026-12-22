@@ -1,6 +1,5 @@
 package com.example.app.authentication;
 
-import com.example.app.user.api.UserId;
 import com.example.app.user.api.model.UserProfile;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.idp.client.JwtClaims;
@@ -11,50 +10,33 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider;
-import io.fluxzero.sdk.tracking.handling.authentication.RefreshingUserProvider;
+import io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import io.fluxzero.sdk.web.WebRequest;
 
 import java.util.Optional;
 
 /**
- * Maps authenticated requests to the application's domain user type.
+ * Makes a {@link Sender} from a user ID, and names the system user.
  * <p>
- * This class deliberately lives in the generated application instead of the IDP client module.
- * Fluxzero can provide the OIDC protocol helpers, but deciding how a subject becomes a
- * {@link Sender}, which aggregate is loaded, and which role is assigned is domain-specific. Browser
- * requests authenticate through the library BFF and AppOidcUserMapper; bearer access tokens are still
- * accepted for API-style calls and are validated through the same {@link TokenValidators} facade.
+ * Because of {@link ResolvesUsersById} a message stores only the ID of its sender. {@link #getUserById} loads the
+ * user each time a message is handled, so a changed role counts from the next message on.
+ * <p>
+ * Browser requests are authenticated by the BFF library and mapped by {@link AppOidcUserMapper}. Without that
+ * library, a web request with a bearer access token is validated here.
  */
-public class SenderProvider extends AbstractUserProvider implements RefreshingUserProvider<Sender> {
+public class SenderProvider extends AbstractUserProvider implements ResolvesUsersById {
 
     public SenderProvider() {
         super(Sender.class);
     }
 
     @Override
-    public User fromMessage(HasMessage message) {
-        if (message instanceof DeserializingMessage dm && dm.getMessageType() == MessageType.WEBREQUEST) {
-            User explicitUser = super.fromMessage(message);
-            if (explicitUser != null) {
-                return explicitUser;
-            }
-            return bearerToken(dm)
-                    .flatMap(SenderProvider::senderFromBearerToken)
-                    .map(sender -> refreshUser(sender, message))
-                    .orElse(null);
-        }
-        return super.fromMessage(message);
-    }
-
-    @Override
-    public User getUserById(Object userId) {
-        UserProfile userProfile = Fluxzero.loadAggregate(userId, UserProfile.class).get();
-        if (userProfile == null) {
-            //return a new unprivileged user if the user doesn't exist yet
-            return Sender.builder().userId(userId instanceof UserId uId ? uId : new UserId(userId.toString())).build();
-        }
-        return Sender.builder().userId(userProfile.userId()).userRole(userProfile.role()).build();
+    public User getUserById(Object id) {
+        UserId userId = new UserId(id.toString());
+        UserProfile profile = Fluxzero.loadModel(userId).get();
+        // An ID without a profile gives a user without a role: signed in, but refused wherever a role is required.
+        return new Sender(userId, profile == null ? null : profile.role());
     }
 
     @Override
@@ -63,8 +45,12 @@ public class SenderProvider extends AbstractUserProvider implements RefreshingUs
     }
 
     @Override
-    public Sender refreshUser(Sender user, HasMessage message) {
-        return user == null ? null : (Sender) getUserById(user.userId());
+    public User fromMessage(HasMessage message) {
+        User user = super.fromMessage(message);
+        if (user == null && message instanceof DeserializingMessage dm && dm.getMessageType() == MessageType.WEBREQUEST) {
+            return bearerToken(dm).flatMap(SenderProvider::senderFromBearerToken).orElse(null);
+        }
+        return user;
     }
 
     private static Optional<String> bearerToken(DeserializingMessage message) {

@@ -23,6 +23,6 @@ public class AppAuthEndpoint {
 
     @HandleGet("/me") @RequiresUser
     UserProfile me(Sender sender) {
-        return Fluxzero.loadAggregate(sender.userId(), UserProfile.class).get();
+        return Fluxzero.loadModel(sender.userId()).get();
     }
 }

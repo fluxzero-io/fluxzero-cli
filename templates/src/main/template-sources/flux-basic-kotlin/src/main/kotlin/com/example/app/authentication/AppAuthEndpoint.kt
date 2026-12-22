@@ -20,5 +20,5 @@ class AppAuthEndpoint {
     }
 
     @HandleGet("/me") @RequiresUser
-    fun me(sender: Sender): UserProfile? = Fluxzero.loadAggregate(sender.userId, UserProfile::class.java).get()
+    fun me(sender: Sender): UserProfile? = Fluxzero.loadModel(sender.userId).get()
 }

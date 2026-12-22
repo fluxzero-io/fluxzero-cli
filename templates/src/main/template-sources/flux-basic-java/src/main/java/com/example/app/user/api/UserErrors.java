@@ -1,7 +1,7 @@
 package com.example.app.user.api;
 
-import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 
 public interface UserErrors {
-    UnauthorizedException unauthorized = new UnauthorizedException("Not authorized to perform this operation");
+    IllegalCommandException notYourProfile = new IllegalCommandException("You can only register your own profile");
 }

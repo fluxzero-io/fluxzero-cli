@@ -1,0 +1,9 @@
+[
+  {
+    "@class": "UserProfile",
+    "userId": "viewer",
+    "details": {
+      "name": "The viewer"
+    }
+  }
+]
