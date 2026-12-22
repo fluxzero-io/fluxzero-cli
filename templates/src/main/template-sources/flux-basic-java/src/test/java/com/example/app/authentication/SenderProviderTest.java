@@ -1,6 +1,8 @@
 package com.example.app.authentication;
 
+import com.example.app.user.api.GetUsers;
 import com.example.app.user.api.SetRole;
+import com.example.app.user.api.model.UserDetails;
 import io.fluxzero.common.ThrowingPredicate;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
@@ -23,7 +25,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -75,22 +79,20 @@ class SenderProviderTest {
     }
 
     @Test void optionalProfileClaimsFallBackToEmailOrSubject() {
-        var fixture = TestFixture.create();
-        fixture.getFluxzero().apply(f -> {
-            var mapper = new AppOidcUserMapper();
-            var request = WebRequest.get("/api/me").build();
-            var withoutName = mapper.map(new FluxzeroOidcUser(new OidcUser("https://issuer.example", "email-user",
-                    Map.of("email", "user@example.com"))), request);
-            var withoutProfile = mapper.map(new FluxzeroOidcUser(new OidcUser("https://issuer.example", "subject-user",
-                    Map.of())), request);
-            var emailProfile = Fluxzero.loadModel(withoutName.userId()).get();
-            var subjectProfile = Fluxzero.loadModel(withoutProfile.userId()).get();
-            assertEquals("user@example.com", emailProfile.details().name());
-            assertEquals("subject-user", subjectProfile.details().name());
-            assertNull(subjectProfile.details().email());
-            assertNull(emailProfile.role());
-            return null;
-        });
+        var mapper = new AppOidcUserMapper();
+        var request = WebRequest.get("/api/me").build();
+        TestFixture.create()
+                .given(fz -> {
+                    mapper.map(new FluxzeroOidcUser(new OidcUser("https://issuer.example", "email-user",
+                            Map.of("email", "user@example.com"))), request);
+                    mapper.map(new FluxzeroOidcUser(new OidcUser("https://issuer.example", "subject-user",
+                            Map.of())), request);
+                })
+                .whenQuery(new GetUsers())
+                .expectResult(users -> users.stream().allMatch(user -> user.role() == null)
+                                       && users.stream().map(UserProfile::details).collect(Collectors.toSet()).equals(Set.of(
+                        new UserDetails("user@example.com", "user@example.com"),
+                        new UserDetails("subject-user", null))));
     }
 
     // The stub serves HTTP payloads locally; the application still consumes asynchronous web requests.

@@ -4,7 +4,6 @@ import com.example.app.user.api.GetUsers;
 import com.example.app.user.api.UserErrors;
 import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.test.TestFixture;
-import io.fluxzero.sdk.tracking.handling.NotFoundException;
 import io.fluxzero.sdk.tracking.handling.authentication.UnauthorizedException;
 import org.junit.jupiter.api.Test;
 
@@ -71,7 +70,7 @@ class UserTest {
     @Test
     void roleOfUnknownUserCannotBeSet() {
         fixture.whenCommand("/user/set-role-of-unknown-user.json")
-                .expectExceptionalResult(NotFoundException.class);
+                .expectExceptionalResult(ModelErrors.notFound());
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.example.app.authentication
 
+import com.example.app.user.api.GetUsers
 import com.example.app.user.api.SetRole
+import com.example.app.user.api.model.UserDetails
 import io.fluxzero.common.ThrowingPredicate
 import io.fluxzero.common.serialization.JsonUtils
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer
@@ -30,21 +32,21 @@ import java.util.concurrent.atomic.AtomicReference
 
 class SenderProviderTest {
     @Test fun optionalProfileClaimsFallBackToEmailOrSubject() {
-        val fixture = TestFixture.create()
-        fixture.fluxzero.apply {
-            val mapper = AppOidcUserMapper()
-            val request = WebRequest.get("/api/me").build()
-            val withoutName = mapper.map(FluxzeroOidcUser(OidcUser("https://issuer.example", "email-user",
-                mapOf("email" to "user@example.com"))), request)
-            val withoutProfile = mapper.map(FluxzeroOidcUser(OidcUser("https://issuer.example", "subject-user",
-                emptyMap<String, Any>())), request)
-            val emailProfile = Fluxzero.loadModel(withoutName.userId).get()!!
-            val subjectProfile = Fluxzero.loadModel(withoutProfile.userId).get()!!
-            assertEquals("user@example.com", emailProfile.details.name)
-            assertEquals("subject-user", subjectProfile.details.name)
-            assertNull(subjectProfile.details.email)
-            assertNull(emailProfile.role)
-        }
+        val mapper = AppOidcUserMapper()
+        val request = WebRequest.get("/api/me").build()
+        TestFixture.create()
+            .given {
+                mapper.map(FluxzeroOidcUser(OidcUser("https://issuer.example", "email-user",
+                    mapOf("email" to "user@example.com"))), request)
+                mapper.map(FluxzeroOidcUser(OidcUser("https://issuer.example", "subject-user",
+                    emptyMap<String, Any>())), request)
+            }
+            .whenQuery(GetUsers())
+            .expectResult { users: List<UserProfile> ->
+                users.all { it.role == null } && users.map { it.details }.toSet() == setOf(
+                    UserDetails("user@example.com", "user@example.com"),
+                    UserDetails("subject-user", null))
+            }
     }
 
     @AfterEach fun reset() {
