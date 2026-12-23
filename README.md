@@ -830,12 +830,14 @@ and verifies that both anonymous (401) and authenticated (200) session bodies ar
 Captain Patch maintains the build modules, Actions and toolchains under `.mrpatch.yml`.
 The SDK and IDP versions in `templates/template-versions.properties` define supported majors and local build
 fallbacks. Keep these out of routine dependency updates so a package release does not trigger a CLI release.
-PR and release builds bundle the current stable pair and verify the four generated projects with candidate plugins.
+PR and release builds bundle the current stable pair and verify all four projects with that exact pair and the
+candidate plugins, even when a new package arrives during the build.
 
 The **Starter compatibility** workflow checks Fluxzero Packages every two hours. For a new combination of
 released CLI, SDK and IDP versions it runs `scripts/verify-embedded-templates.sh` with the published CLI JAR,
 checking the generated versions and building and testing Java and Kotlin with both Maven and Gradle.
-Only successful combinations are cached. Run the workflow manually to force a fresh check.
+If the package versions change during a check, the next run tests the new combination in full.
+Only successful checks of a single combination are cached. Run the workflow manually to force a fresh check.
 This detects incompatibilities after publication. It does not delay package releases or block project generation.
 
 The CLI JVM artifact retains its Java 21 bytecode floor; native images use the separately configured GraalVM 25

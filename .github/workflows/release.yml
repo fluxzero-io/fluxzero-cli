@@ -98,7 +98,7 @@ jobs:
         run: >-
           scripts/verify-embedded-templates.sh
           "cli/build/libs/fluxzero-cli-${{ needs.version.outputs.version }}.jar"
-          "$RUNNER_TEMP/fluxzero-plugin-repository"
+          "$RUNNER_TEMP/fluxzero-plugin-repository" --bundled
 
       - name: Test WinGet fork synchronization
         run: scripts/test-sync-winget-fork.sh

@@ -83,7 +83,7 @@ jobs:
         run: >-
           scripts/verify-embedded-templates.sh
           "cli/build/libs/fluxzero-cli-$CANDIDATE_VERSION.jar"
-          "$RUNNER_TEMP/fluxzero-plugin-repository"
+          "$RUNNER_TEMP/fluxzero-plugin-repository" --bundled
 
       - name: Verify signed plugin publication and clean consumers
         run: scripts/test-plugin-publication.sh

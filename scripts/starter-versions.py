@@ -1,4 +1,6 @@
 """Resolve the expected starter pair independently of CLI caches or offline fallbacks."""
+import argparse
+import os
 import re
 import subprocess
 import xml.etree.ElementTree as ET
@@ -19,5 +21,39 @@ def latest(artifact, baseline):
 
 properties = Path(__file__).resolve().parents[1] / "templates/template-versions.properties"
 defaults = dict(line.split("=", 1) for line in properties.read_text().splitlines() if line.startswith("fluxzero"))
-print("ORG_GRADLE_PROJECT_templateSdkVersion=" + latest("io/fluxzero/fluxzero-bom", defaults["fluxzeroSdkVersion"]))
-print("ORG_GRADLE_PROJECT_templateIdpVersion=" + latest("io/fluxzero/idp/client-bff", defaults["fluxzeroIdpVersion"]))
+
+
+def current():
+    return (latest("io/fluxzero/fluxzero-bom", defaults["fluxzeroSdkVersion"]),
+            latest("io/fluxzero/idp/client-bff", defaults["fluxzeroIdpVersion"]))
+
+
+def check_project(project, bundled):
+    def matches(sdk, idp):
+        if (project / "pom.xml").exists():
+            build = (project / "pom.xml").read_text()
+            return (f"<fluxzero.version>{sdk}</fluxzero.version>" in build and
+                    f"<fluxzero-idp.version>{idp}</fluxzero-idp.version>" in build)
+        build = (project / "build.gradle.kts").read_text()
+        return f'val fluxzeroVersion = "{sdk}"' in build and f'val fluxzeroIdpVersion = "{idp}"' in build
+
+    sdk = os.environ["ORG_GRADLE_PROJECT_templateSdkVersion"]
+    idp = os.environ["ORG_GRADLE_PROJECT_templateIdpVersion"]
+    if not bundled and not matches(sdk, idp):
+        # A package may have shipped between the initial lookup and this project.
+        sdk, idp = current()
+    if not matches(sdk, idp):
+        raise SystemExit(f"Expected SDK {sdk} and IDP client {idp} in {project}")
+    print(f"Checking SDK {sdk} and IDP client {idp}")
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--check", type=Path, help="Verify a generated project")
+parser.add_argument("--bundled", action="store_true", help="Require the exact versions selected before the build")
+args = parser.parse_args()
+if args.check:
+    check_project(args.check, args.bundled)
+else:
+    sdk, idp = current()
+    print("ORG_GRADLE_PROJECT_templateSdkVersion=" + sdk)
+    print("ORG_GRADLE_PROJECT_templateIdpVersion=" + idp)

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 2 ]]; then
-  echo "Usage: $0 <cli-jar> <local-plugin-repository>" >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && $3 != --bundled ) ]]; then
+  echo "Usage: $0 <cli-jar> <local-plugin-repository> [--bundled]" >&2
   exit 2
 fi
 
@@ -13,6 +13,7 @@ absolute_path() {
   printf '%s/%s\n' "$directory" "$(basename "$path")"
 }
 
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 CLI_JAR=$(absolute_path "$1")
 PLUGIN_REPOSITORY=$(absolute_path "$2")
 [[ -f "$CLI_JAR" ]] || { echo "CLI JAR not found: $CLI_JAR" >&2; exit 1; }
@@ -22,6 +23,11 @@ if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then
 else
   JAVA_EXECUTABLE=$(command -v java) || { echo "Java executable not found" >&2; exit 1; }
 fi
+
+# CI qualifies the actual offline pair bundled in the candidate. Published CLIs resolve live.
+BUNDLED=false
+VERSION_MODE=${3:-}
+if [[ "$VERSION_MODE" == --bundled ]]; then BUNDLED=true; fi
 
 WORKSPACE=$(mktemp -d "${TMPDIR:-/tmp}/fluxzero-embedded-templates.XXXXXX")
 trap 'rm -rf "$WORKSPACE"' EXIT
@@ -48,7 +54,7 @@ generate_and_build() {
   echo "Generating $template with $build_system as $project_name"
   (
     cd "$WORKSPACE"
-    "$JAVA_EXECUTABLE" -jar "$CLI_JAR" init \
+    "$JAVA_EXECUTABLE" -Dfluxzero.templates.bundled="$BUNDLED" -jar "$CLI_JAR" init \
       --template="$template" \
       --name="$project_name" \
       --package="$package_name" \
@@ -87,16 +93,7 @@ generate_and_build() {
 
   # PR, release and scheduled checks must exercise the expected versions even if resolution fell back.
   if [[ -n "${ORG_GRADLE_PROJECT_templateSdkVersion:-}" ]]; then
-    local sdk=$ORG_GRADLE_PROJECT_templateSdkVersion
-    local idp=${ORG_GRADLE_PROJECT_templateIdpVersion:?Missing expected IDP client version}
-    if [[ "$build_system" == "maven" ]]; then
-      require_text "$project_dir/pom.xml" "<fluxzero.version>$sdk</fluxzero.version>"
-      require_text "$project_dir/pom.xml" "<fluxzero-idp.version>$idp</fluxzero-idp.version>"
-    else
-      require_text "$project_dir/build.gradle.kts" "val fluxzeroVersion = \"$sdk\""
-      require_text "$project_dir/build.gradle.kts" "val fluxzeroIdpVersion = \"$idp\""
-    fi
-    echo "Checking SDK $sdk and IDP client $idp"
+    python3 "$SCRIPT_DIR/starter-versions.py" --check "$project_dir" ${VERSION_MODE:+"$VERSION_MODE"}
   fi
 
   if [[ "$build_system" == "maven" ]]; then
