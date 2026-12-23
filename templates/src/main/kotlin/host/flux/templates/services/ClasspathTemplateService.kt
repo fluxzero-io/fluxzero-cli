@@ -5,7 +5,10 @@ import java.io.FileNotFoundException
 import java.io.InputStream
 import java.nio.file.Path
 
-class ClasspathTemplateService(private val resourceRoot: String = "/templates") : TemplateService {
+class ClasspathTemplateService(
+    private val resourceRoot: String = "/templates",
+    private val versions: StarterVersions = StarterVersions()
+) : TemplateService {
 
     override fun listTemplates(): List<TemplateInfo> {
         val indexPath = "$resourceRoot/templates.csv"
@@ -21,6 +24,7 @@ class ClasspathTemplateService(private val resourceRoot: String = "/templates") 
     override fun extractTemplate(templateName: String, targetDir: Path) {
         val zipStream: InputStream = openZipStream(templateName)
         ZipTemplateExtractor.extract(zipStream, targetDir)
+        versions.applyTo(targetDir)
     }
 
     private fun openZipStream(templateName: String): InputStream {

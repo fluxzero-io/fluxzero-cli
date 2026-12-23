@@ -5,7 +5,7 @@
         "pattern": "templates/.*\\.zip$"
       },
       {
-        "pattern": "templates/templates\\.csv$"
+        "pattern": "templates/(templates\\.csv|versions\\.properties)$"
       }
     ]
   }

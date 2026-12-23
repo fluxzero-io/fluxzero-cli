@@ -81,7 +81,7 @@ fun Application.configureRoutes() {
                     val request = call.receive<InitRequest>()
                     val apiScaffoldService = ApiScaffoldService()
 
-                    val result = apiScaffoldService.scaffoldProjectAsZip(request)
+                    val result = withContext(Dispatchers.IO) { apiScaffoldService.scaffoldProjectAsZip(request) }
 
                     if (!result.success) {
                         call.respond(

@@ -67,6 +67,9 @@ jobs:
           npm --prefix api audit
           api/node_modules/.bin/wrangler deploy --config api/wrangler.toml --dry-run --containers-rollout=none
 
+      - name: Bundle current stable starter versions for offline use
+        run: python3 scripts/starter-versions.py >> "$GITHUB_ENV"
+
       - name: Build and test
         run: ./gradlew build :cli:shadowJar :cli:generateScripts -PappVersion="$CANDIDATE_VERSION"
 
@@ -80,7 +83,7 @@ jobs:
         run: >-
           scripts/verify-embedded-templates.sh
           "cli/build/libs/fluxzero-cli-$CANDIDATE_VERSION.jar"
-          "$RUNNER_TEMP/fluxzero-plugin-repository"
+          "$RUNNER_TEMP/fluxzero-plugin-repository" --bundled
 
       - name: Verify signed plugin publication and clean consumers
         run: scripts/test-plugin-publication.sh

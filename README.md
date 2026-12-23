@@ -496,6 +496,11 @@ injects the current release version into each generated project's plugin configu
 configured released fallback plugin version by default; pass `-PtemplatePluginVersion=<version>` when validating a
 different locally published version.
 
+When creating a built-in starter, the CLI and API look up the latest stable SDK BOM (2.x) and IDP BFF client
+(0.x) on Fluxzero Packages. The generated Maven or Gradle build pins concrete versions. Each lookup can fall back
+to its own last successful result under `~/.fluxzero/cache/starters`, then to the version bundled with the CLI.
+Cached versions older than the bundled version are ignored. Existing projects and custom templates are unaffected.
+
 **Template features:**
 - Package name replacement
 - File removal based on configuration
@@ -822,20 +827,25 @@ and verifies that both anonymous (401) and authenticated (200) session bodies ar
 
 ## Dependency maintenance
 
-Renovate maintains the build modules, embedded starters, Actions and toolchains. Central starter pins live in
-`templates/template-versions.properties`; current Fluxzero releases are resolved from Fluxzero Packages.
-The plugin version there is a development fallback: candidate and release builds inject their own version.
-Renovate deliberately skips that self-reference to prevent a release from triggering another release indefinitely.
-Minor and patch PRs use native rebase auto-merge behind **CLI required checks** and **CLI update required checks**.
-Major updates require separate assessment. The supported Gradle ceiling and other explicit compatibility boundaries
-are recorded in `renovate.json`.
+Captain Patch maintains the build modules, Actions and toolchains under `.mrpatch.yml`.
+The SDK and IDP versions in `templates/template-versions.properties` define supported majors and local build
+fallbacks. Keep these out of routine dependency updates so a package release does not trigger a CLI release.
+PR and release builds bundle the current stable pair and verify all four projects with that exact pair and the
+candidate plugins, even when a new package arrives during the build.
+
+The **Starter compatibility** workflow checks Fluxzero Packages every two hours. For a new combination of
+released CLI, SDK and IDP versions it runs `scripts/verify-embedded-templates.sh` with the published CLI JAR,
+checking the generated versions and building and testing Java and Kotlin with both Maven and Gradle.
+If the package versions change during a check, the next run tests the new combination in full.
+Only successful checks of a single combination are cached. Run the workflow manually to force a fresh check.
+This detects incompatibilities after publication. It does not delay package releases or block project generation.
 
 The CLI JVM artifact retains its Java 21 bytecode floor; native images use the separately configured GraalVM 25
 builder. The Maven plugin compiles against provided Maven 3.9.6 interfaces to preserve its consuming-runtime floor;
 those Maven classes are supplied by the host and are not shipped in the plugin. Build and test Maven can advance
 independently. Check the generated descriptor before changing that API dependency.
 
-GitHub alerts use Dependency Graph plus native automatic Gradle submission. This inventory and Renovate update
+GitHub alerts use Dependency Graph plus native automatic Gradle submission. This inventory and Captain Patch update
 jobs must both work. For build-plugin changes, use `scripts/test-plugin-publication.sh` and
 `scripts/verify-embedded-templates.sh` to qualify signed artifacts, independent consumers and all four starters.
 The native workflow also exercises the Unix terminal prompt through a real PTY.

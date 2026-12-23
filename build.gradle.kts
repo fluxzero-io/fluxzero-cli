@@ -29,6 +29,11 @@ subprojects {
         useJUnitPlatform()
     }
 
+    tasks.named<Test>("test") {
+        // Unit tests use the bundled pair and never consult a developer's package cache.
+        systemProperty("fluxzero.templates.bundled", "true")
+    }
+
     dependencies {
         "testImplementation"(kotlin("test"))
         "testImplementation"("io.mockk:mockk:1.14.13")
