@@ -1,0 +1,53 @@
+name: Starter compatibility
+
+on:
+  schedule:
+    - cron: '23 */2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: starter-compatibility
+
+jobs:
+  starters:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Identify the published CLI and current stable packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cli=$(gh release view --json tagName --jq .tagName)
+          echo "CLI_TAG=$cli" >> "$GITHUB_ENV"
+          python3 scripts/starter-versions.py >> "$GITHUB_ENV"
+
+      - name: Skip combinations already verified successfully
+        id: verified
+        if: github.event_name == 'schedule'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .verified-starters
+          key: starters-${{ env.CLI_TAG }}-${{ env.ORG_GRADLE_PROJECT_templateSdkVersion }}-${{ env.ORG_GRADLE_PROJECT_templateIdpVersion }}-${{ hashFiles('scripts/verify-embedded-templates.sh', 'scripts/starter-versions.py', '.github/workflows/starter-compatibility.yml', '.tool-versions') }}
+
+      - name: Set up tools
+        if: steps.verified.outputs.cache-hit != 'true'
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+
+      - name: Download the released CLI
+        if: steps.verified.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$CLI_TAG" --pattern fluxzero-cli.jar --dir "$RUNNER_TEMP"
+
+      - name: Generate and test Java and Kotlin with Maven and Gradle
+        if: steps.verified.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/starter-repository"
+          scripts/verify-embedded-templates.sh "$RUNNER_TEMP/fluxzero-cli.jar" "$RUNNER_TEMP/starter-repository"
+          touch .verified-starters

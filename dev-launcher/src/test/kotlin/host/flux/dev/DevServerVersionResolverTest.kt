@@ -16,7 +16,7 @@ class DevServerVersionResolverTest {
     fun `selects newest stable release within supported major`() {
         val metadata = metadata("0.9.9", "1.0.0", "1.4.2", "1.5.0-RC1", "2.0.0")
 
-        assertEquals("1.4.2", DevServerVersionResolver.latestCompatible(metadata, 1))
+        assertEquals("1.4.2", DevServerVersionResolver({ metadata }, projectDirectory).latestCompatible())
     }
 
     @Test

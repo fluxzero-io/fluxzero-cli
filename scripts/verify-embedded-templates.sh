@@ -85,6 +85,20 @@ generate_and_build() {
   require_text "$workflow" "uses: fluxzero-io/fluxzero-jwt-action@"
   require_text "$workflow" "mode: oidc"
 
+  # PR, release and scheduled checks must exercise the expected versions even if resolution fell back.
+  if [[ -n "${ORG_GRADLE_PROJECT_templateSdkVersion:-}" ]]; then
+    local sdk=$ORG_GRADLE_PROJECT_templateSdkVersion
+    local idp=${ORG_GRADLE_PROJECT_templateIdpVersion:?Missing expected IDP client version}
+    if [[ "$build_system" == "maven" ]]; then
+      require_text "$project_dir/pom.xml" "<fluxzero.version>$sdk</fluxzero.version>"
+      require_text "$project_dir/pom.xml" "<fluxzero-idp.version>$idp</fluxzero-idp.version>"
+    else
+      require_text "$project_dir/build.gradle.kts" "val fluxzeroVersion = \"$sdk\""
+      require_text "$project_dir/build.gradle.kts" "val fluxzeroIdpVersion = \"$idp\""
+    fi
+    echo "Checking SDK $sdk and IDP client $idp"
+  fi
+
   if [[ "$build_system" == "maven" ]]; then
     [[ -f "$project_dir/pom.xml" ]] || { echo "Generated Maven pom.xml not found" >&2; exit 1; }
     [[ ! -e "$project_dir/build.gradle.kts" ]] || { echo "Gradle build file retained in Maven project" >&2; exit 1; }

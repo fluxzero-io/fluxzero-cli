@@ -16,7 +16,7 @@ class ScaffoldCurrentDirectoryTest {
         val java = if (System.getProperty("os.name").lowercase().contains("win")) "java.exe" else "java"
         val executable = Path.of(System.getProperty("java.home"), "bin", java).toString()
         val process = ProcessBuilder(
-            executable, "-cp", System.getProperty("java.class.path"), ScaffoldCurrentDirectoryFixture::class.java.name
+            executable, "-Dfluxzero.templates.bundled=true", "-cp", System.getProperty("java.class.path"), ScaffoldCurrentDirectoryFixture::class.java.name
         ).directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start()
         try {
             assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Scaffolding did not finish")

@@ -7,6 +7,8 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":dev-launcher"))
+
     // YAML parsing for refactor.yaml files
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.23.1")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.23.1")
@@ -38,11 +40,6 @@ val templatePluginVersion = providers.gradleProperty("templatePluginVersion").or
         project.version.toString().takeUnless { it == "dev" } ?: latestReleasedPluginVersion.get()
     }
 )
-val templateVersionTokens = mapOf(
-    "@fluxzeroSdkVersion@" to templateSdkVersion,
-    "@fluxzeroIdpVersion@" to templateIdpVersion,
-    "@fluxzeroPluginVersion@" to templatePluginVersion
-)
 val templatesSourceDir = layout.projectDirectory.dir("src/main/template-sources")
 val preparedTemplatesDir = layout.buildDirectory.dir("prepared-template-sources")
 val generatedTemplatesDir = layout.buildDirectory.dir("generated/resources/templates")
@@ -58,17 +55,10 @@ val prepareTemplates by tasks.registering(Sync::class) {
             "**/.DS_Store"
         )
         filesMatching(listOf("**/pom.xml", "**/build.gradle.kts")) {
-            filter { line ->
-                templateVersionTokens.entries.fold(line) { result, (token, version) ->
-                    result.replace(token, version.get())
-                }
-            }
+            filter { line -> line.replace("@fluxzeroPluginVersion@", templatePluginVersion.get()) }
         }
     }
     into(preparedTemplatesDir)
-    inputs.file(templateVersionsFile)
-    inputs.property("templateSdkVersion", templateSdkVersion)
-    inputs.property("templateIdpVersion", templateIdpVersion)
     inputs.property("templatePluginVersion", templatePluginVersion)
 }
 
@@ -88,10 +78,14 @@ val packagedTemplates = templateNames.map { templateName ->
 
 val writeTemplateIndex by tasks.registering {
     val indexFile = generatedTemplatesDir.map { it.file("templates.csv") }
-    outputs.file(indexFile)
+    val versionsFile = generatedTemplatesDir.map { it.file("versions.properties") }
+    inputs.property("templateSdkVersion", templateSdkVersion)
+    inputs.property("templateIdpVersion", templateIdpVersion)
+    outputs.files(indexFile, versionsFile)
     doLast {
         indexFile.get().asFile.apply {
             parentFile.mkdirs()
+            versionsFile.get().asFile.writeText("sdk=${templateSdkVersion.get()}\nidp=${templateIdpVersion.get()}\n")
             writeText(templateNames.joinToString("\n", postfix = "\n"))
         }
     }
