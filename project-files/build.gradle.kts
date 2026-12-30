@@ -10,7 +10,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     // Logging
-    implementation("io.github.oshai:kotlin-logging-jvm:8.0.7")
+    implementation("io.github.oshai:kotlin-logging-jvm:8.0.8")
     implementation("org.slf4j:slf4j-api:2.0.20")
 
     // Testing
