@@ -267,7 +267,7 @@ data class JavaPackagePublishSpec(
         const val DEFAULT_PUBLISH_RETRY_DELAY_MILLIS = 2000L
 
         const val DEFAULT_BASE_IMAGE =
-            "gcr.io/distroless/java25-debian13:nonroot@sha256:f25ab728deeafec63d7176a473536f4f4347d42db7e24b3bb0fb7b05ff84d248"
+            "gcr.io/distroless/java25-debian13:nonroot@sha256:1824306a43ade0e23658a606e8b6bd4422778a5e5d437cfc7c4035dce32396ca"
 
         const val DEFAULT_JAVA_TOOL_OPTIONS =
             "-XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom -XX:+ExitOnOutOfMemoryError -XX:SoftRefLRUPolicyMSPerMB=2500"
