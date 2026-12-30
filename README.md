@@ -827,7 +827,7 @@ and verifies that both anonymous (401) and authenticated (200) session bodies ar
 
 ## Dependency maintenance
 
-Captain Patch maintains the build modules, Actions and toolchains under `.mrpatch.yml`.
+Captain Patch maintains the build modules, Actions and toolchains under `.captainpatch.yml`.
 The SDK and IDP versions in `templates/template-versions.properties` define supported majors and local build
 fallbacks. Keep these out of routine dependency updates so a package release does not trigger a CLI release.
 PR and release builds bundle the current stable pair and verify all four projects with that exact pair and the
