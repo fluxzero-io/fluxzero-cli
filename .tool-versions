@@ -1,6 +1,4 @@
 java temurin-25.0.5.1+2.0.LTS
 maven 3.10.3
-# renovate: datasource=gradle-version depName=gradle
 gradle 9.7.1
-# renovate: datasource=npm depName=wrangler
 wrangler 4.177.0

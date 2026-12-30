@@ -1,0 +1,63 @@
+files:
+  excludes:
+  - templates/build/**
+  - "**/test/resources/**"
+# Keep the JVM 21 job, deployment Node line and WinGetCreate .NET runtime.
+github-actions:
+  ignore:
+  - dependency-name: java-jdk
+    current-versions:
+    - '21'
+  - dependency-name: node
+    versions:
+    - "[27,)"
+  - dependency-name: dotnet-sdk
+    versions:
+    - "[10,)"
+# Kotlin 2.4.21 supports Gradle through 9.7. This also covers mise.
+gradle:
+  ignore:
+  - dependency-name: gradle
+    versions:
+    - "[9.8,)"
+  - dependency-name: org.apache.maven:maven-plugin-api
+    current-versions:
+    - 3.9.6
+  - dependency-name: org.apache.maven:maven-core
+    current-versions:
+    - 3.9.6
+# Preserve the provided API floor and avoid updating the plugin from itself.
+maven:
+  ignore:
+  - dependency-name: org.apache.maven:maven-plugin-api
+    current-versions:
+    - 3.9.6
+    files:
+      excludes:
+      - maven-plugin/examples/spring-boot/**
+  - dependency-name: org.apache.maven:maven-core
+    current-versions:
+    - 3.9.6
+    files:
+      excludes:
+      - maven-plugin/examples/spring-boot/**
+  - dependency-name: io.fluxzero.tools:fluxzero-maven-plugin
+  - dependency-name: org.springframework.boot:spring-boot-starter-parent
+    versions:
+    - "[4,)"
+    files:
+      includes:
+      - maven-plugin/examples/spring-boot/**
+docker:
+  ignore:
+  - dependency-name: eclipse-temurin
+    update-types:
+    - version-update:semver-major
+  files:
+    includes:
+    - publishing/src/main/kotlin/host/flux/publishing/JavaPackagePublisher.kt
+github-releases:
+  properties:
+  - file: config/publishing-tools.properties
+    property: wingetCreateVersion
+    repository: microsoft/winget-create
