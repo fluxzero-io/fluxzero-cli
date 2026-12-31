@@ -100,15 +100,6 @@ operations:
     from: ".github/workflows/deploy-to-fluxzero-cloud.yml.gradle"
     to: ".github/workflows/deploy-to-fluxzero-cloud.yml"
 
-  # rename docker files
-  - type: rename
-    from: "Dockerfile.gradle"
-    to: "Dockerfile"
-
-  - type: rename
-    from: "Dockerfile.maven"
-    to: "Dockerfile"
-
   # Rename package directories
   - type: rename
     from: "src/main/java/com/example/app"
